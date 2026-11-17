@@ -94,3 +94,10 @@ change training state. Ordinary CLI solves do not request preview output.
 The engine finishes both player traversals for the current iteration, checks final
 exploitability if needed, then runs the ordinary strategy export. The GUI uses
 this for **Stop now**; process termination remains the separate Cancel action.
+
+The GUI sets `SUI_SOLVER_PARENT_PIPE=1` and `SUI_SOLVER_PARENT_PID`. On Unix, the
+engine verifies its immediate parent at startup and dedicates a thread to its
+inherited stdin pipe. EOF/error logs `SUI_PARENT_EXIT` and calls `_exit(125)`;
+parent crashes and SIGKILL cannot leave an orphan solving indefinitely. Ordinary
+CLI runs do not enable this guard. GUI input-file mode does not read stdin for
+commands, so the lifetime channel is independent of solving and export.

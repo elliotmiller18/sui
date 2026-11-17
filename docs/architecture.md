@@ -34,8 +34,9 @@ iterations. Current defaults disable suit isomorphism.
 Future streets are modeled but only the current street is exported. After a
 card is chosen, the app solves again using action-conditioned exact ranges,
 current pot/stacks and the selected sizes. Changes to size checkboxes affect
-the next solve, not an already-exported decision. Setup and solver logs are
-saved in the system temporary directory's `sui-solves/` for app sessions.
+the next solve, not an already-exported decision. Active runs use the system temporary directory's `sui-solves/`. Completed GUI
+exports are archived by SolveCache.swift in Application Support. Session rewind
+references those packages as unowned, so branch replacement cannot delete them.
 
 The engine is compiled by `scripts/solver/CMakeLists.txt`, rather than the
 upstream GUI build. `build-solver.sh` bundles its OpenMP dependency using a
@@ -47,7 +48,7 @@ without changing system files.
 Tests run against an isolated copy, including real narrow-range solver calls.
 Their workspace, output, and compiler caches are removed by `scripts/test.sh`.
 
-The Reset button says Cancel during a solve and stays enabled. It cancels the current process, escalates
+The Save range slot becomes Cancel during a solve and stays enabled. It cancels the current process, escalates
 to SIGKILL if needed after two seconds, and waits for worker completion before
 resetting the hand. Cancelled results are discarded. Each solve uses a fresh
 controller, so cancellation cannot poison later solves. CLI users may still
@@ -78,3 +79,45 @@ The console engine also has opt-in implementation experiments selected by
 behavior. Exact and reduced-precision presets, checkpoint format, file-backed
 state limitations and profiling results are documented in
 [solver-optimization-experiments.md](solver-optimization-experiments.md).
+
+Editable preflop profiles are stored by table size, seat and stakes in the user's
+Application Support directory. Each profile maps decision histories to four-way
+hand mixes (Call and Limp occupy separate storage slots for compatibility, but
+only one is legal and shown at a decision). Edit mode snapshots the selected
+profiles; discard restores them exactly and save commits the edited profile.
+Preflop applies these frequencies to actual cumulative reach before
+creating its PostflopHandoff. Original library reach is retained separately when
+conditioning a later source chart after an earlier edit. RangeEditor.swift draws
+the pie and percentage inputs inside an in-window visual-effect overlay.
+
+During a solve the grid traces the union of the OOP root range's hand cells.
+Core.rangeBorderSegments omits shared edges. The existing progress polling timer
+also drives the pulse and monotonic elapsed time; the native spinner stays active
+until export completes. Exploitability displays its latest measurement without a
+second iteration label.
+
+
+SolveCache.swift canonicalizes effective exact-combo ranges, flop order and sizes,
+then fingerprints the full request with engine, lookup-data and implementation
+identity. It publishes self-contained packages by atomic directory rename and
+validates artifact hashes before reuse. SolveLibraryView.swift browses and imports
+completed packages. Optional artifact capabilities support future per-action EV
+exports without discarding the strategy JSON. See [cache format](solve-cache.md).
+
+A GUI-launched console receives an inherited stdin lifetime pipe. Its native
+watcher exits immediately on EOF; it does not depend on a GUI quit callback,
+iteration completion, or main-thread health. Raw CLI runs omit this guard. The
+Swift process runner keeps the writer alive until the child exits and writes
+setup before launch. Failed and cancelled runs are never promoted to the library.
+
+Grid text uses bounded, cached fonts and measured attributed labels. Collapsed or
+nonfinite layout geometry is rejected before drawing or converting hit-test
+coordinates, avoiding the invalid font-size path seen in the November 13 crash.
+
+
+HistoryToolbar uses a filling layout and both NSView and NSStackView hugging
+priorities so visible controls keep their natural width and history takes the
+remaining space. ActionHistoryScrollView clamps scrolling after layout, hides
+the indicator when content fits, follows appended actions, and preserves the
+position of unchanged history. Rewinding to shorter history resets to the start;
+rebuilding the street buttons does not change the viewport width.

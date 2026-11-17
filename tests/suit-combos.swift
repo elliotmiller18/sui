@@ -101,6 +101,12 @@ import Foundation
         assert(history.entries.isEmpty && history.matching(nextInput) == nil)
         assert(!fm.fileExists(atPath: flopDirectory.path) && !fm.fileExists(atPath: turnDirectory.path) && !fm.fileExists(atPath: alternateDirectory.path))
         assert(fm.fileExists(atPath: importedDirectory.path))
+        assert(rangeBorderSegments(for: ["AA"]).count==4)
+        assert(rangeBorderSegments(for: ["AA","AKs"]).count==6)
+        let square=rangeBorderSegments(for: ["AA","AKs","AKo","KK"])
+        assert(square.count==8)
+        assert(!square.contains(RangeBorderSegment(x1: 1,y1: 0,x2: 1,y2: 1)))
+        assert(rangeBorderSegments(for: ["AA","KK"]).count==8)
         let control = SolverControl()
         try control.finish() // User may click before the background process starts.
         let stopFile = output.appendingPathComponent("stop-request")
@@ -109,7 +115,7 @@ import Foundation
         control.cancel(); assert(control.isCancelled)
         try "Iter: 0\nTotal exploitability 5 precent\nSUI_ITERATION: 7\nIter: 11\n".write(to: output.appendingPathComponent("solver.log"), atomically: true, encoding: .utf8)
         let progress = solverProgress(at: output)
-        assert(progress.contains("Iteration 7 / 200") && progress.contains("5.000%") && progress.contains("(iteration 0)"))
+        assert(progress.contains("Iteration 7 / 200") && progress.contains("5.000%") && !progress.contains("(iteration") && progress.components(separatedBy: "Iteration").count==2)
         print("Suit combinations passed: 1326 unique hands, 3x4 offsuit layout, pair/suited counts, exact suit strategies, blockers, missing data, reach conditioning and class averages.")
     }
 }

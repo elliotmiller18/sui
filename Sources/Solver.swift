@@ -82,7 +82,7 @@ final class SolverControl {
 }
 
 // Executes in a new output directory, never in the installation or a prior run.
-func runSolver(home: URL, input: URL, output: URL, seconds: Double? = nil, control: SolverControl? = nil, announce: Bool = true, storageBudgetGiB: Double = defaultSolverStorageBudgetGiB, livePreview: Bool = false) throws {
+func runSolver(home: URL, input: URL, output: URL, seconds: Double? = nil, control: SolverControl? = nil, announce: Bool = true, storageBudgetGiB: Double = defaultSolverStorageBudgetGiB, livePreview: Bool = false, setupData: Data? = nil) throws {
     let fm = FileManager.default
     guard storageBudgetGiB.isFinite, storageBudgetGiB > 0, (storageBudgetGiB * 1024).isFinite else { throw Failure("Solver RAM budget must be a positive GiB amount") }
     if let seconds = seconds {
@@ -96,6 +96,7 @@ func runSolver(home: URL, input: URL, output: URL, seconds: Double? = nil, contr
     guard let boardLine = lines.first(where: { $0.hasPrefix("set_board ") }), (3...5).contains(boardLine.dropFirst(10).split(separator: ",").count) else { throw Failure("TexasSolver requires a 3–5 card board. Use preflop charts for preflop.") }
     guard lines.contains("start_solve") else { throw Failure("Input must contain start_solve") }
     try fm.createDirectory(at: output, withIntermediateDirectories: true)
+    if let setupData=setupData { try setupData.write(to: output.appendingPathComponent("setup.json"),options: .atomic) }
     try fm.createSymbolicLink(at: output.appendingPathComponent("resources"), withDestinationURL: home.appendingPathComponent("resources"))
     let script = lines.filter { !$0.hasPrefix("dump_result") }.joined(separator: "\n") + "\ndump_result result.json\n"
     try script.write(to: output.appendingPathComponent("input.txt"), atomically: true, encoding: .utf8)
@@ -103,6 +104,9 @@ func runSolver(home: URL, input: URL, output: URL, seconds: Double? = nil, contr
     fm.createFile(atPath: logURL.path, contents: nil)
     let log = try FileHandle(forWritingTo: logURL); defer { try? log.close() }
     let process = Process(); process.executableURL = binary
+    // Kernel closes this writer even on SIGABRT/SIGKILL, unlike AppKit callbacks.
+    let lifetimePipe: Pipe? = control == nil ? nil : Pipe()
+    defer { try? lifetimePipe?.fileHandleForWriting.close() }
     // Written for Sui by us: pass the chosen budget; never silently raise it.
     var environment = ProcessInfo.processInfo.environment
     environment["SUI_SOLVER_MEMORY_LIMIT_MB"] = String(storageBudgetGiB * 1024)
@@ -113,10 +117,19 @@ func runSolver(home: URL, input: URL, output: URL, seconds: Double? = nil, contr
         environment["SUI_SOLVER_STOP_PATH"] = "stop-request"
         try control.attachStopFile(output.appendingPathComponent("stop-request"))
     } else { environment.removeValue(forKey: "SUI_SOLVER_STOP_PATH") }
+    if lifetimePipe != nil {
+        environment["SUI_SOLVER_PARENT_PIPE"]="1"
+        environment["SUI_SOLVER_PARENT_PID"]=String(getpid())
+    } else {
+        environment.removeValue(forKey: "SUI_SOLVER_PARENT_PIPE")
+        environment.removeValue(forKey: "SUI_SOLVER_PARENT_PID")
+    }
     process.environment = environment
     process.arguments = ["-i", "input.txt", "-r", "resources"]
     process.currentDirectoryURL = output
-    process.standardInput = FileHandle.nullDevice; process.standardOutput = log; process.standardError = log
+    if let lifetimePipe=lifetimePipe { process.standardInput=lifetimePipe }
+    else { process.standardInput=FileHandle.nullDevice }
+    process.standardOutput = log; process.standardError = log
     let done = DispatchSemaphore(value: 0)
     process.terminationHandler = { _ in done.signal() }
     try process.run()
@@ -160,14 +173,10 @@ func solverProgress(at output: URL) -> String {
     let lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\n").dropLast()
     let iteration = lines.last { $0.hasPrefix("SUI_ITERATION: ") }.map { String($0.dropFirst(15)) }
         ?? lines.last { $0.hasPrefix("Iter: ") }.map { String($0.dropFirst(6)) }
-    let measuredAt = lines.lastIndex { $0.hasPrefix("Total exploitability ") }.flatMap { index in
-        lines[...index].last { $0.hasPrefix("Iter: ") }.map { String($0.dropFirst(6)) }
-    }
     let accuracy = lines.last { $0.hasPrefix("Total exploitability ") }.flatMap { Double($0.split(separator: " ").dropFirst(2).first ?? "") }
     var parts = [String]()
-    if FileManager.default.fileExists(atPath: output.appendingPathComponent("result.json").path) { parts.append("Exporting strategy…") }
     if let iteration = iteration { parts.append("Iteration \(iteration) / 200") }
     // Written for Sui by us: match the interactive solve target in PostflopInput.
-    if let accuracy = accuracy { parts.append(String(format: "Exploitability %.3f%% · target 2%%", accuracy) + (measuredAt.map { " (iteration \($0))" } ?? "")) }
+    if let accuracy = accuracy { parts.append(String(format: "Exploitability %.3f%% · target 2%%", accuracy)) }
     return parts.isEmpty ? "Iteration 0 / 200" : parts.joined(separator: "\n")
 }

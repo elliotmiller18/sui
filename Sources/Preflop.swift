@@ -58,6 +58,30 @@ final class Preflop {
     private var aggressor: Int?
     private var continuationRanges = [Int: [String: Double]]()
     private var rangeSources = [String: String]()
+    var rangeProfiles = [String: PreflopRangeProfile]()
+    private var sourceReferences = [Int: [String: Double]]()
+    private var sourceDecisions = [String: [PreflopAction]]()
+    private var editedSeats = Set<Int>()
+    private var libraryActions = [String: [PreflopAction]]()
+    var decisionKey: String { history.joined(separator: "_") }
+    var rangeScope: PreflopRangeScope? { actor.map { PreflopRangeScope(players: players, position: $0, stakes: stakes) } }
+    var activeProfile: PreflopRangeProfile? { actor.flatMap { rangeProfiles[$0] } }
+    private var rangeEditSnapshot: [String: PreflopRangeProfile]?
+    var isEditingRange: Bool { rangeEditSnapshot != nil }
+    func beginRangeEdit(clone: Bool = false) throws {
+        guard !finished, !isEditingRange else { return }
+        rangeEditSnapshot=rangeProfiles
+        do { if clone || activeProfile==nil { try newProfile() } }
+        catch { discardRangeEdit(); throw error }
+    }
+    func discardRangeEdit() {
+        guard let snapshot=rangeEditSnapshot else { return }
+        rangeProfiles=snapshot; rangeEditSnapshot=nil
+    }
+    func finishRangeEdit(_ saved: PreflopRangeProfile) throws {
+        try useProfile(saved); rangeEditSnapshot=nil
+    }
+
     private var index: [String: [PreflopAction]] = [:]
     private(set) var history = [String]()
     private(set) var actionHistory = [HandHistoryAction]()
@@ -115,6 +139,11 @@ final class Preflop {
         return (index[historyKey(history) + "|" + actor] ?? []).sorted { $0.file.label < $1.file.label }
     }
     func currentChart() throws -> Chart? {
+        guard !finished else { return nil }
+        if activeProfile != nil { return try customDecision().chart }
+        return try defaultChart()
+    }
+    func defaultChart() throws -> Chart? {
         if finished { return nil }
         if cash != nil || headsUp != nil { return try importedDecision().chart }
         let options = options()
@@ -142,8 +171,13 @@ final class Preflop {
                               oopRange: oop, ipRange: ip, history: history, rangeSources: rangeSources.filter { [seats[live[0]], seats[live[1]]].contains($0.key) }, actionHistory: actionHistory)
     }
     func advance(_ label: String) throws {
+        guard !isEditingRange else { throw Failure("Save or discard range changes before continuing") }
         guard let seat = queue.first, !finished else { throw Failure("Preflop has ended") }
-        let available = cash != nil || headsUp != nil ? try importedDecision().actions : options()
+        // Seed/reference the imported decision before applying an editable profile.
+        _ = try? defaultChart()
+        let available: [PreflopAction]
+        if activeProfile != nil { available = try customDecision().actions }
+        else { available = libraryActions[decisionKey] ?? options() }
         let selected = available.first { $0.file.label == label }
         guard selected != nil || (label == "Fold" && cash == nil && headsUp == nil) else { throw Failure("Action has no stored range") }
         let token = selected?.token ?? "FOLD"
@@ -154,6 +188,10 @@ final class Preflop {
             selectedRange = try selected.range ?? parseRange(String(contentsOfFile: selected.file.path, encoding: .utf8))
             guard selectedRange!.values.contains(where: { $0 > 0 }) else { throw Failure("No hands take this action on the selected line") }
         } else { selectedRange = nil }
+        if activeProfile != nil { editedSeats.insert(seat) }
+        if let reference = sourceDecisions[decisionKey]?.first(where: { $0.token.lowercased() == token.lowercased() })?.range {
+            sourceReferences[seat] = reference
+        }
         let oldBet = committed.max()!
         let oldCommit = committed[seat]
         queue.removeFirst()
@@ -196,6 +234,113 @@ final class Preflop {
         // after a limp. The pending-action queue closes betting after that check.
     }
 
+    var editableActions: [Bool] {
+        guard let seat=queue.first else { return [false,false,false,false] }
+        let maximum=committed.max()!
+        let canCheck=abs(committed[seat]-maximum)<0.001
+        return [!canCheck, raises>0 || canCheck, raises==0 && !canCheck, maximum<100-0.001]
+    }
+    private func rangeDisplayCategories(base: Chart?) -> [Int] {
+        let passive=editableActions[2] ? 2 : 1
+        var order=[Int]()
+        for label in base?.actions ?? [] {
+            let action=label.lowercased()
+            let category=action.contains("fold") ? 0 : (action.contains("raise") || action.contains("all-in") ? 3 : passive)
+            if !order.contains(category) { order.append(category) }
+        }
+        if !order.contains(3) { order.insert(3,at: 0) }
+        if !order.contains(passive) { order.insert(passive,at: order.firstIndex(of: 0) ?? order.count) }
+        if !order.contains(0) { order.append(0) }
+        return order
+    }
+    var rangeEditorOptions: [(category: Int, label: String, enabled: Bool)] {
+        let legal=editableActions
+        let check=queue.first.map { abs(committed[$0]-(committed.max() ?? 0))<0.001 } ?? false
+        return rangeDisplayCategories(base: try? defaultChart()).map { category in
+            let label=category==0 ? "Fold" : (category==3 ? "Raise" : (check ? "Check" : (category==2 ? "Limp" : "Call")))
+            return (category,label,legal[category])
+        }
+    }
+    func editableMix(for hand: String) throws -> [Double] {
+        if activeProfile==nil, let chart=try defaultChart() {
+            return PreflopRangeProfile.mixes(from: chart,legal: editableActions)[hand] ?? [1,0,0,0]
+        }
+        _ = try customDecision()
+        return activeProfile?.decisions[decisionKey]?[hand] ?? [1,0,0,0]
+    }
+    func useProfile(_ profile: PreflopRangeProfile?) throws {
+        guard let scope=rangeScope else { return }
+        if let profile=profile {
+            guard profile.scope==scope else { throw Failure("This range belongs to a different table or position") }
+            try profile.validate()
+            rangeProfiles[scope.position]=profile
+        } else { rangeProfiles.removeValue(forKey: scope.position) }
+    }
+    func newProfile() throws {
+        guard let scope=rangeScope else { return }
+        let chart=try currentChart()!
+        var profile=activeProfile ?? PreflopRangeProfile(scope: scope)
+        profile.id=UUID(); profile.name="New range"; profile.saved=false
+        profile.decisions[decisionKey]=PreflopRangeProfile.mixes(from: chart, legal: editableActions)
+        rangeProfiles[scope.position]=profile
+    }
+    func setMix(_ mix: [Double], for hand: String) throws {
+        try PreflopRangeProfile.validateMix(mix)
+        guard hands.contains(hand) else { throw Failure("Unknown hand") }
+        let legal=editableActions
+        guard mix.indices.allSatisfy({ legal[$0] || mix[$0]==0 }) else { throw Failure("That action is not legal at this decision") }
+        if activeProfile==nil { try newProfile() }
+        _ = try customDecision()
+        guard let actor=actor else { return }
+        rangeProfiles[actor]?.decisions[decisionKey]?[hand]=mix
+    }
+    func cycleHand(_ hand: String) throws {
+        if activeProfile==nil { try newProfile() }
+        let mix=try editableMix(for: hand)
+        let current=mix.indices.max(by: { mix[$0]<mix[$1] }) ?? 0
+        let legal=editableActions
+        let next=(1...4).map { (current+$0)%4 }.first { legal[$0] }!
+        var pure=[Double](repeating: 0,count: 4); pure[next]=1
+        try setMix(pure,for: hand)
+    }
+    private func customDecision() throws -> (actions: [PreflopAction], chart: Chart) {
+        guard let seat=queue.first, var profile=activeProfile else { throw Failure("No editable range selected") }
+        let base=try? defaultChart()
+        if profile.decisions[decisionKey]==nil {
+            profile.decisions[decisionKey]=base.map { PreflopRangeProfile.mixes(from: $0, legal: editableActions) }
+                ?? Dictionary(uniqueKeysWithValues: hands.map { ($0,editableActions[0] ? [1.0,0,0,0] : [0,1.0,0,0]) })
+            rangeProfiles[seats[seat]]=profile
+        }
+        let mixes=profile.decisions[decisionKey]!
+        let legal=editableActions
+        let oldBet=committed.max()!
+        let fallbackSize=raises==0 ? (seats[seat]=="SB" ? 3.0 : 2.5) : min(100,oldBet*3)
+        let fallbackToken=fallbackSize>=100 ? "AllIn" : String(format: "%gbb",fallbackSize)
+        let importedRaise=sourceDecisions[decisionKey]?.first { $0.token.lowercased().hasSuffix("bb") || $0.token.lowercased()=="allin" }
+        var actions=[PreflopAction](), frequencies=[String:[Double]]()
+        let categories=rangeDisplayCategories(base: base).filter { legal[$0] }
+        let source="Custom range · \(profile.name)"
+        for category in categories {
+            let token=category==0 ? "FOLD" : (category==3 ? (importedRaise?.token ?? fallbackToken) : (committed[seat]==oldBet ? "CHECK" : "CALL"))
+            let label=category==2 ? "Limp" : (actionLabel(token) ?? token.capitalized)
+            let prior=continuationRanges[seat]
+            let range=Dictionary(uniqueKeysWithValues: hands.map { hand in
+                (hand,(prior?[hand] ?? (prior==nil ? 1 : 0)) * (mixes[hand]?[category] ?? 0))
+            })
+            actions.append(PreflopAction(token: token,file: ActionFile(label: label,path: source),range: range))
+        }
+        let prior=continuationRanges[seat]
+        for hand in hands {
+            let reachable=(prior?[hand] ?? (prior==nil ? 1 : 0))>0
+            let mix=mixes[hand] ?? [1,0,0,0]
+            // Profiles retain separate charts for each decision; illegal saved mixes fail explicitly.
+            guard mix.indices.allSatisfy({ legal[$0] || mix[$0]==0 }) else { throw Failure("Saved range contains an action unavailable at this decision") }
+            frequencies[hand]=categories.map { reachable ? mix[$0] : 0 }
+        }
+        let weights=Dictionary(uniqueKeysWithValues: hands.map { ($0,(prior?[$0] ?? (prior==nil ? 1 : 0))*combinationCount($0)) })
+        return (actions,Chart(source: source,spot: Spot(id: decisionKey,position: seats[seat],actions: actions.map { $0.file }),note: "Editable preflop frequencies",actions: actions.map { $0.file.label },frequencies: frequencies,comboWeights: weights))
+    }
+
     // Written for Sui by us: preserve source mixes, sizes and absolute reach for
     // the postflop bridge. Missing charts fail instead of substituting another spot.
     private struct HeadsUpCharts: Decodable { let spots: [HeadsUpSpot] }
@@ -216,6 +361,18 @@ final class Preflop {
     private func decision(_ input: [PreflopAction], source: String, note: String, canFold: Bool = true, rounding: Double = 0.000001) throws -> (actions: [PreflopAction], chart: Chart) {
         guard let seat = queue.first else { throw Failure("Preflop has ended") }
         var actions = input
+        sourceDecisions[decisionKey] = input
+        if editedSeats.contains(seat), headsUp == nil, let prior = continuationRanges[seat] {
+            let reference = sourceReferences[seat] ?? [:]
+            for i in actions.indices {
+                let original = actions[i].range ?? [:]
+                actions[i].range = Dictionary(uniqueKeysWithValues: hands.map { hand in
+                    let baseline = reference[hand] ?? 0
+                    let frequency = baseline > 0 ? min(1, (original[hand] ?? 0) / baseline) : min(1, original[hand] ?? 0)
+                    return (hand, (prior[hand] ?? 0) * frequency)
+                })
+            }
+        }
         if canFold && !actions.contains(where: { $0.token.lowercased() == "fold" }) {
             actions.append(PreflopAction(token: "FOLD", file: ActionFile(label: "Fold", path: source), range: [:]))
         }
@@ -236,6 +393,7 @@ final class Preflop {
         let comboWeights = Dictionary(uniqueKeysWithValues: hands.map { hand in
             (hand, (prior?[hand] ?? (prior == nil ? 1 : 0)) * combinationCount(hand))
         })
+        libraryActions[decisionKey]=actions
         return (actions, Chart(source: source, spot: spot, note: note + " Frequencies conditioned on the player's previous actions. Gray hands are outside current reach.", actions: actions.map { $0.file.label }, frequencies: frequencies, comboWeights: comboWeights))
     }
     private func importedDecision() throws -> (actions: [PreflopAction], chart: Chart) {
@@ -287,5 +445,82 @@ final class Preflop {
         add(callKey, token: "CALL")
         guard !actions.isEmpty else { throw Failure("No stored response for \(actor!) after this line") }
         return try decision(actions, source: "Poker Trainer · Cash 100 BB GTO · NL50-style rake", note: libraryNote + ". 2.5 BB opens; SB 3 BB. Source charts retain the risk of players behind entering.")
+    }
+}
+
+struct PreflopRangeScope: Codable, Equatable {
+    let players: Int
+    let position: String
+    let stakes: String
+}
+struct PreflopRangeProfile: Codable {
+    var id=UUID()
+    var name="New range"
+    let scope: PreflopRangeScope
+    var decisions=[String:[String:[Double]]]()
+    var saved=false
+    static let labels=["Fold","Call","Limp","Raise"]
+    static func validateMix(_ mix: [Double]) throws {
+        guard mix.count==4, mix.allSatisfy({ $0.isFinite && $0>=0 && $0<=1 }), abs(mix.reduce(0,+)-1)<0.000001 else {
+            throw Failure("Action percentages must be between 0 and 100 and total 100%")
+        }
+    }
+    func validate() throws {
+        guard (2...9).contains(scope.players), Preflop.seats(for: scope.players).contains(scope.position),
+              ["NL50","NL500"].contains(scope.stakes), !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure("Invalid saved range") }
+        for decision in decisions.values {
+            guard Set(decision.keys)==Set(hands) else { throw Failure("Saved range must contain all 169 hands") }
+            for mix in decision.values { try Self.validateMix(mix) }
+        }
+    }
+    static func mixes(from chart: Chart, legal: [Bool]) -> [String:[Double]] {
+        Dictionary(uniqueKeysWithValues: hands.map { hand in
+            var mix=[Double](repeating: 0,count: 4)
+            for (action,frequency) in zip(chart.actions,chart.frequencies[hand] ?? []) {
+                let lower=action.lowercased()
+                let category=lower.contains("fold") ? 0 : (lower.contains("raise") || lower.contains("all-in") ? 3 : (legal[2] ? 2 : 1))
+                let permitted=legal[category] ? category : (legal[1] ? 1 : 2)
+                mix[permitted] += frequency
+            }
+            let sum=mix.reduce(0,+)
+            if sum>0 { mix=mix.map { $0/sum } }
+            else { mix[legal[0] ? 0 : 1]=1 }
+            return (hand,mix)
+        })
+    }
+}
+final class PreflopRangeStore {
+    private struct Document: Codable { var version=1; var ranges: [PreflopRangeProfile] }
+    let file: URL
+    private(set) var ranges=[PreflopRangeProfile]()
+    init(directory: URL = FileManager.default.urls(for: .applicationSupportDirectory,in: .userDomainMask)[0].appendingPathComponent("Sui")) throws {
+        file=directory.appendingPathComponent("preflop-ranges.json")
+        if FileManager.default.fileExists(atPath: file.path) {
+            let document=try JSONDecoder().decode(Document.self,from: Data(contentsOf: file))
+            guard document.version==1 else { throw Failure("Unsupported saved range format") }
+            for profile in document.ranges { try profile.validate() }
+            ranges=document.ranges
+        }
+    }
+    func matching(_ scope: PreflopRangeScope) -> [PreflopRangeProfile] {
+        ranges.filter { $0.scope==scope }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    @discardableResult func save(_ draft: PreflopRangeProfile, name: String) throws -> PreflopRangeProfile {
+        var profile=draft
+        profile.name=name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard profile.name.count<=80 else { throw Failure("Use a range name of 80 characters or fewer") }
+        try profile.validate(); profile.saved=true
+        var next=ranges
+        if let duplicate=next.firstIndex(where: { $0.scope==profile.scope && $0.name.caseInsensitiveCompare(profile.name) == .orderedSame }) {
+            guard next[duplicate].id==profile.id else { throw Failure("A range with this name already exists for this table and position") }
+        }
+        if let index=next.firstIndex(where: { $0.id==profile.id }) { next[index]=profile }
+        else { next.append(profile) }
+        let encoder=JSONEncoder(); encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
+        let data=try encoder.encode(Document(ranges: next))
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),withIntermediateDirectories: true)
+        try data.write(to: file,options: .atomic)
+        ranges=next
+        return profile
     }
 }

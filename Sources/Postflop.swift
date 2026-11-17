@@ -246,7 +246,7 @@ func solvePostflop(_ input: PostflopInput, home: URL, output: URL, timeout: Doub
     try input.script().write(to: request, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: request) }
     let outputExisted = FileManager.default.fileExists(atPath: output.path)
-    do { try runSolver(home: home, input: request, output: output, seconds: timeout, control: control, announce: false, storageBudgetGiB: input.storageBudgetGiB, livePreview: livePreview) }
+    do { try runSolver(home: home, input: request, output: output, seconds: timeout, control: control, announce: false, storageBudgetGiB: input.storageBudgetGiB, livePreview: livePreview, setupData: Data(try json(input).utf8)) }
     catch {
         // Written for Sui by us: preserve failed requests without overwriting a
         // previous solve if the caller mistakenly supplied an existing folder.
@@ -270,9 +270,9 @@ final class StreetSolveHistory {
         return entry
     }
     func discardDifferentFlop(_ input: PostflopInput) {
-        guard input.board.count == 3, let old = entries.values.first,
-              Set(old.input.board.prefix(3)) != Set(input.board) else { return }
-        // Keep alternate action/runout branches until the user chooses a new flop.
+        guard input.board.count == 3, let old = entries[3],
+              old.input.script() != input.script() else { return }
+        // Retain solves across resets; replace them only when a different flop setup is submitted.
         for entry in retained.values where entry.owned { try? FileManager.default.removeItem(at: entry.output) }
         entries.removeAll(); retained.removeAll()
     }

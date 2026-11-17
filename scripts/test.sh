@@ -36,6 +36,16 @@ swiftc -sdk "$SDK" "$@" -module-cache-path "$TMPDIR/swift-module-cache" Sources/
 ./build/solver-budget
 swiftc -sdk "$SDK" "$@" -module-cache-path "$TMPDIR/swift-module-cache" Sources/Core.swift Sources/Preflop.swift Sources/Postflop.swift Sources/Solver.swift tests/suit-combos.swift -o build/suit-combos
 ./build/suit-combos
+swiftc -sdk "$SDK" "$@" -module-cache-path "$TMPDIR/swift-module-cache" Sources/Core.swift Sources/Preflop.swift Sources/Postflop.swift Sources/Solver.swift tests/preflop-ranges.swift -o build/preflop-ranges
+./build/preflop-ranges "$PWD/build/Sui.app/Contents/Resources/solver"
+swiftc -sdk "$SDK" "$@" -module-cache-path "$TMPDIR/swift-module-cache" Sources/Core.swift Sources/Preflop.swift Sources/Postflop.swift Sources/Solver.swift Sources/SolveCache.swift tests/solve-cache.swift -o build/solve-cache
+./build/solve-cache "$PWD/build/Sui.app/Contents/Resources/solver"
+swiftc -sdk "$SDK" "$@" -module-cache-path "$TMPDIR/swift-module-cache" Sources/Core.swift Sources/Preflop.swift Sources/Postflop.swift Sources/Solver.swift tests/solver-parent-host.swift -o build/solver-parent-host
+python3 tests/solver-parent.py "$PWD/build/solver-parent-host"
+swiftc -sdk "$SDK" "$@" -module-cache-path "$TMPDIR/swift-module-cache" Sources/Core.swift Sources/Preflop.swift Sources/Postflop.swift Sources/Solver.swift Sources/CardPicker.swift Sources/SuitBreakdown.swift Sources/RangeEditor.swift Sources/SolveCache.swift Sources/SolveLibraryView.swift Sources/Desktop.swift tests/grid-rendering.swift -o build/grid-rendering
+./build/grid-rendering
+swiftc -sdk "$SDK" "$@" -module-cache-path "$TMPDIR/swift-module-cache" Sources/Core.swift Sources/Preflop.swift Sources/Postflop.swift Sources/Solver.swift Sources/CardPicker.swift Sources/SuitBreakdown.swift Sources/RangeEditor.swift Sources/SolveCache.swift Sources/SolveLibraryView.swift Sources/Desktop.swift tests/history-layout.swift -o build/history-layout
+./build/history-layout
 swiftc -sdk "$SDK" "$@" -module-cache-path "$TMPDIR/swift-module-cache" Sources/Core.swift Sources/Preflop.swift Sources/Postflop.swift Sources/Solver.swift tests/flow-smoke.swift -o build/flow-smoke
 if [ -n "$CHECK_MODE" ]; then
     ./build/flow-smoke "$CHECK_MODE"

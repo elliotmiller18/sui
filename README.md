@@ -43,14 +43,32 @@ sets the estimated RAM limit for solver strategy arrays (not disk space) and is 
 estimate exceeds it, a popup offers **Cancel** or a retry with the required
 budget rounded up to a whole GiB. The limit only increases when you choose to
 retry or edit the field; total memory use can exceed the strategy estimate. Solves have no time limit by default; **Cancel** stops an
-active solver (the button says **Reset** when idle) and starts a fresh hand.
+active solver and starts a fresh hand. **Stop now** finishes the current iteration
+and keeps its strategy. During a solve, the dimmed grid updates with each iteration;
+elapsed time, a spinner and a pulsing range outline remain visible.
 
 A separate **Hand history** strip shows colored player/action tiles with BB
 amounts, grouped by street. It follows the hand from preflop through the river.
-Table, rake and pre/postflop selectors appear only during setup; Reset brings
-them back. Bet sizes, RAM and re-raise settings appear before each street's
+Click the first action to start over; completed solves stay available until a
+different flop setup is submitted. Click a street to rewind. Table, rake and
+pre/postflop selectors appear only during setup. Bet sizes, RAM and re-raise settings appear before each street's
 solve and are hidden while navigating the solved street. You can choose new
 sizes before solving the turn or river.
+
+Completed GUI solves are saved automatically. **Saved solves** opens the study
+library across app launches; matching setups reuse a completed strategy. New
+flops and resets never delete saved studies. Packages retain the raw solver JSON
+and support additional versioned artifacts for future action EVs. See
+[solve cache](docs/solve-cache.md).
+
+Before acting preflop, choose **Default GTO ranges**, **New range…**, or a saved
+profile. **Edit range** enables editing; new ranges clone the current mix and
+enter edit mode. Left-click hands to cycle legal pure actions; right-click to edit
+percentages with a live pie chart over a blurred background. Call and Limp share
+one context-aware option, with Check for the BB's free option. **Save range** and
+**Discard changes** both leave edit mode. Profiles are stored by table size,
+position and stakes.
+Edited action weights carry through to the postflop solver.
 
 Click the **♠** at the lower-left of the selected-hand square to expand its
 suit combinations. Suited hands show four breakdowns; offsuit hands use a
@@ -62,7 +80,7 @@ Postflop is heads-up and no-rake. Preflop charts are imported data, not fresh
 solves; reused table sizes and source assumptions are labeled in the app.
 See [usage and CLI examples](docs/usage.md),
 [architecture](docs/architecture.md), [solver memory audit](docs/solver-memory.md),
-and [data provenance](assets/solver/PROVENANCE.md).
+[roadmap](docs/roadmap.md), and [data provenance](assets/solver/PROVENANCE.md).
 
 ## Regression checks
 

@@ -229,3 +229,37 @@ func defaultSolver() -> URL? {
     ].compactMap { $0 }
     return candidates.first { FileManager.default.isExecutableFile(atPath: $0.appendingPathComponent("console_solver").path) && FileManager.default.fileExists(atPath: $0.appendingPathComponent("resources").path) }
 }
+
+// Unit edges of the union of active grid cells; shared edges never appear.
+struct RangeBorderSegment: Equatable {
+    let x1: Int, y1: Int, x2: Int, y2: Int
+}
+func rangeBorderSegments(for active: Set<String>) -> [RangeBorderSegment] {
+    let cells=Set(hands.indices.filter { active.contains(hands[$0]) })
+    var edges=[RangeBorderSegment]()
+    for index in cells.sorted() {
+        let row=index/13, col=index%13
+        if row==0 || !cells.contains(index-13) { edges.append(RangeBorderSegment(x1: col,y1: row,x2: col+1,y2: row)) }
+        if row==12 || !cells.contains(index+13) { edges.append(RangeBorderSegment(x1: col,y1: row+1,x2: col+1,y2: row+1)) }
+        if col==0 || !cells.contains(index-1) { edges.append(RangeBorderSegment(x1: col,y1: row,x2: col,y2: row+1)) }
+        if col==12 || !cells.contains(index+1) { edges.append(RangeBorderSegment(x1: col+1,y1: row,x2: col+1,y2: row+1)) }
+    }
+    return edges
+}
+
+// Layout can briefly collapse while AppKit rearranges a stack view. Never pass
+// a zero/nonfinite font size or divide a mouse coordinate by a collapsed cell.
+struct HandGridGeometry {
+    let width: Double, height: Double
+    var cellWidth: Double { width/13 }
+    var cellHeight: Double { height/13 }
+    var fontSize: Int { Int(min(14,max(8,(cellWidth/4).rounded()))) }
+    init?(width: Double, height: Double) {
+        guard width.isFinite, height.isFinite, width>=52, height>=52 else { return nil }
+        self.width=width; self.height=height
+    }
+    func handIndex(x: Double,y: Double) -> Int? {
+        guard x.isFinite,y.isFinite,x>=0,y>=0,x<width,y<height else { return nil }
+        return min(12,Int(y/cellHeight))*13+min(12,Int(x/cellWidth))
+    }
+}

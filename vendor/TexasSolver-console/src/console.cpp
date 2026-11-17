@@ -6,11 +6,45 @@
 #include "tools/SuiOptions.h"
 #include "tools/argparse.hpp"
 #include <cstdlib>
+#if !defined(_WIN32)
+#include <cerrno>
+#include <thread>
+#include <unistd.h>
+#endif
+
+// GUI lifetime is an OS pipe, not a termination callback or an iteration check.
+// A crashed GUI closes its last writer, including during allocation/BR/export.
+static void watchSuiParent() {
+  const char* enabled=std::getenv("SUI_SOLVER_PARENT_PIPE");
+  if (!enabled || std::string(enabled)!="1") return;
+#if !defined(_WIN32)
+  const char* value=std::getenv("SUI_SOLVER_PARENT_PID");
+  char* end=nullptr;
+  long parent=value ? std::strtol(value,&end,10) : 0;
+  if(parent<=1 || !end || *end || getppid()!=parent)
+    throw std::runtime_error("GUI parent exited before solver startup");
+  std::cout << "SUI_PARENT_GUARD: " << getpid() << " parent " << parent << std::endl;
+  std::thread([] {
+    char byte;
+    for (;;) {
+      ssize_t count=::read(STDIN_FILENO,&byte,1);
+      if(count>0 || (count<0 && errno==EINTR)) continue;
+      const char message[]="SUI_PARENT_EXIT: GUI lifetime pipe closed; stopping solver.\n";
+      ::write(STDERR_FILENO,message,sizeof(message)-1);
+      // Do not wait for CFR, OpenMP, destructors or allocator locks to unwind.
+      ::_exit(125);
+    }
+  }).detach();
+#else
+  throw std::runtime_error("GUI parent lifetime guard is unavailable on this platform");
+#endif
+}
 
 int main(int argc, const char **argv) {
   // Written for Sui by us: report rejected/invalid solves without an abort
   // signal.
   try {
+    watchSuiParent();
     for (int i = 1; i < argc; ++i)
       if (string(argv[i]) == "--help") {
         cout << "console_solver -i INPUT -r RESOURCES [-m holdem|shortdeck]\n"
