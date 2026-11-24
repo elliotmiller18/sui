@@ -27,7 +27,7 @@ final class CardButton: NSButton {
     var selected = false { didSet { needsDisplay = true } }
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: 1, dy: 1)
-        let background = selected ? NSColor.controlAccentColor : NSColor(calibratedWhite: isEnabled ? 0.22 : 0.14, alpha: 1)
+        let background = selected ? SuiStyle.accent : (isEnabled ? SuiStyle.elevated : SuiStyle.panel)
         background.setFill()
         NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
         let text = suitColoredText(title, font: .systemFont(ofSize: 15, weight: .semibold), rankColor: isEnabled ? .white : .disabledControlTextColor, dimmed: !isEnabled)
@@ -59,7 +59,7 @@ final class CardPicker: NSObject {
         deck = rows.flatMap { suit in ranks.map { $0 + suit.0 } }
         super.init()
         alert.messageText = title
-        alert.informativeText = minimum == maximum ? "Select \(maximum == 1 ? "one card" : "\(maximum) cards"). Used board cards are unavailable." : "Select 3–5 board cards. Click a selected card to remove it."
+        alert.informativeText = minimum == maximum ? "Select \(maximum == 1 ? "one card" : "\(maximum) cards")." : "Select 3–5 cards."
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 560, height: 228))

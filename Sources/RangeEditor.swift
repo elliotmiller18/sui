@@ -1,11 +1,56 @@
 import AppKit
 
+enum DraftExitChoice {
+    case save, discard, cancel
+    static func ask(_ title: String) -> DraftExitChoice {
+        let alert = NSAlert(); alert.messageText = title
+        alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Discard"); alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .save
+        case .alertSecondButtonReturn: return .discard
+        default: return .cancel
+        }
+    }
+}
+
 // An in-window overlay: background clicks cannot reach the range grid or toolbar.
 class RangeOverlay: NSView {
     let panel=NSStackView()
     let message=NSTextField(labelWithString: "")
+    let heading = NSTextField(labelWithString: "")
+    var canUndoRangeEdit: Bool { false }
+    var canRedoRangeEdit: Bool { false }
+    func undoRangeEdit() {}
+    func redoRangeEdit() {}
+    var chooseDraftExit: (String) -> DraftExitChoice = DraftExitChoice.ask
+    private weak var previousFocus: NSResponder?
+    var saveShortcut: (() -> Void)?
+    var loadShortcut: (() -> Void)?
+    var hasUnsavedChanges: Bool { false }
+    func saveDraftForExit(completion: @escaping (Bool) -> Void) { completion(false) }
     override var acceptsFirstResponder: Bool { true }
-    init(title: String) {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad])
+        guard let key = event.charactersIgnoringModifiers?.lowercased() else { return super.performKeyEquivalent(with: event) }
+        if event.keyCode == 53, flags.isEmpty,
+           superview?.subviews.compactMap({ $0 as? RangeOverlay }).last === self,
+           let grid = window?.firstResponder as? Grid, grid.clearHandSelection() { return true }
+        if key == "z" && (flags == .command || flags == [.command,.shift]) {
+            guard superview?.subviews.compactMap({ $0 as? RangeOverlay }).last === self else { return false }
+            let redo = flags.contains(.shift)
+            if let text = window?.firstResponder as? NSTextView, text.isEditable {
+                if redo { if text.undoManager?.canRedo == true { text.undoManager?.redo() } }
+                else if text.undoManager?.canUndo == true { text.undoManager?.undo() }
+            } else if redo { redoRangeEdit() } else { undoRangeEdit() }
+            return true
+        }
+        guard flags == .command, key == "s" || key == "o" else { return super.performKeyEquivalent(with: event) }
+        // Only the top overlay owns these keys, including when a text field is focused.
+        guard superview?.subviews.compactMap({ $0 as? RangeOverlay }).last === self else { return false }
+        if key == "s" { saveShortcut?() } else { loadShortcut?() }
+        return true
+    }
+    init(title: String, width: CGFloat = 460) {
         super.init(frame: .zero)
         let blur=NSVisualEffectView()
         blur.blendingMode = .withinWindow; blur.material = .hudWindow; blur.state = .active
@@ -13,27 +58,48 @@ class RangeOverlay: NSView {
         NSLayoutConstraint.activate([blur.leadingAnchor.constraint(equalTo: leadingAnchor),blur.trailingAnchor.constraint(equalTo: trailingAnchor),blur.topAnchor.constraint(equalTo: topAnchor),blur.bottomAnchor.constraint(equalTo: bottomAnchor)])
         panel.orientation = .vertical; panel.alignment = .leading; panel.spacing=18
         panel.edgeInsets=NSEdgeInsets(top: 24,left: 24,bottom: 24,right: 24)
-        panel.wantsLayer=true; panel.layer?.backgroundColor=NSColor.windowBackgroundColor.cgColor
-        panel.layer?.cornerRadius=14; panel.layer?.borderWidth=1; panel.layer?.borderColor=NSColor.separatorColor.cgColor
+        panel.wantsLayer=true; panel.layer?.backgroundColor=SuiStyle.panel.cgColor
+        panel.layer?.cornerRadius=14; panel.layer?.borderWidth=1; panel.layer?.borderColor=SuiStyle.rule.cgColor
         panel.translatesAutoresizingMaskIntoConstraints=false; addSubview(panel)
-        NSLayoutConstraint.activate([panel.centerXAnchor.constraint(equalTo: centerXAnchor),panel.centerYAnchor.constraint(equalTo: centerYAnchor),panel.widthAnchor.constraint(equalToConstant: 460)])
-        let heading=NSTextField(labelWithString: title); heading.font = .systemFont(ofSize: 20,weight: .semibold)
+        NSLayoutConstraint.activate([panel.centerXAnchor.constraint(equalTo: centerXAnchor),panel.centerYAnchor.constraint(equalTo: centerYAnchor),panel.widthAnchor.constraint(equalToConstant: width)])
+        heading.stringValue = title; heading.font = .systemFont(ofSize: 20,weight: .semibold)
         panel.addArrangedSubview(heading)
         message.font = .systemFont(ofSize: 12); message.textColor = .secondaryLabelColor
         message.setAccessibilityRole(.staticText)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     func present(in content: NSView) {
+        if let text = content.window?.firstResponder as? NSTextView, text.isFieldEditor { previousFocus = text.delegate as? NSResponder }
+        else { previousFocus = content.window?.firstResponder }
         translatesAutoresizingMaskIntoConstraints=false; content.addSubview(self)
         NSLayoutConstraint.activate([leadingAnchor.constraint(equalTo: content.leadingAnchor),trailingAnchor.constraint(equalTo: content.trailingAnchor),topAnchor.constraint(equalTo: content.topAnchor),bottomAnchor.constraint(equalTo: content.bottomAnchor)])
         window?.makeFirstResponder(self)
+        SuiCommands.refreshButtons(in: content)
     }
-    @objc func dismiss() { removeFromSuperview() }
+    @objc func dismiss() { requestDismiss { _ in } }
+    func requestDismiss(completion: @escaping (Bool) -> Void) {
+        guard hasUnsavedChanges else { dismissWithoutPrompt(); completion(true); return }
+        switch chooseDraftExit("Save range changes?") {
+        case .save: saveDraftForExit(completion: completion)
+        case .discard: dismissWithoutPrompt(); completion(true)
+        case .cancel: completion(false)
+        }
+    }
+    func dismissWithoutPrompt() {
+        let content = superview, host = window
+        removeFromSuperview()
+        if let focus = previousFocus as? NSView, focus.window === host { host?.makeFirstResponder(focus) }
+        else if let overlay = content?.subviews.compactMap({ $0 as? RangeOverlay }).last { host?.makeFirstResponder(overlay) }
+        else { host?.makeFirstResponder(nil) }
+        if let content = content { SuiCommands.refreshButtons(in: content) }
+    }
     override func cancelOperation(_ sender: Any?) { dismiss() }
     @discardableResult func buttons(apply: NSButton) -> NSButton {
         panel.addArrangedSubview(message)
         let cancel=NSButton(title: "Cancel",target: self,action: #selector(dismiss))
         cancel.keyEquivalent="\u{1b}"; apply.keyEquivalent="\r"
+        let activate = { [weak apply] in if apply?.isEnabled == true { apply?.performClick(nil) } }
+        if apply.title == "Load" { loadShortcut = activate } else { saveShortcut = activate }
         let row=NSStackView(views: [cancel,apply]); row.spacing=10
         panel.addArrangedSubview(row)
         return cancel
@@ -55,15 +121,58 @@ final class RangePie: NSView {
         }
     }
 }
+// Reuses the old heading + following gap as a fixed viewport. Long summaries
+// shrink and wrap; extreme selections scroll inside it without resizing the panel.
+final class RangeSelectionTitle: NSScrollView {
+    private let text = NSTextView()
+    let summary: String
+    private var displaySummary: String { summary.replacingOccurrences(of: "–", with: "\u{2060}–\u{2060}") }
+    init(selection: Set<String>, height: CGFloat) {
+        summary = compactHandSelection(selection)
+        super.init(frame: NSRect(x: 0,y: 0,width: 412,height: height))
+        drawsBackground = false; hasVerticalScroller = true; autohidesScrollers = true; scrollerStyle = .overlay
+        text.isEditable = false; text.isSelectable = true; text.drawsBackground = false
+        text.textContainerInset = .zero; text.textContainer?.lineFragmentPadding = 0
+        text.textContainer?.widthTracksTextView = true; text.isVerticallyResizable = true
+        text.textColor = .labelColor; text.string = displaySummary
+        documentView = text; toolTip = summary
+        widthAnchor.constraint(equalToConstant: 412).isActive = true
+        heightAnchor.constraint(equalToConstant: height).isActive = true
+        setAccessibilityElement(true); setAccessibilityLabel(summary)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    override func layout() {
+        super.layout()
+        let width = max(1,contentSize.width), height = max(1,contentSize.height)
+        let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byWordWrapping
+        var chosen = NSFont.systemFont(ofSize: 9,weight: .semibold)
+        var textHeight: CGFloat = 0
+        for size in stride(from: 20, through: 9, by: -1) {
+            let font = NSFont.systemFont(ofSize: CGFloat(size),weight: .semibold)
+            let measured = (displaySummary as NSString).boundingRect(with: NSSize(width: width,height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin,.usesFontLeading], attributes: [.font: font,.paragraphStyle: paragraph]).height
+            chosen = font; textHeight = ceil(measured) + 2
+            if textHeight <= height { break }
+        }
+        text.font = chosen; text.defaultParagraphStyle = paragraph
+        text.frame = NSRect(x: 0,y: 0,width: width,height: max(height,textHeight))
+    }
+}
+
 final class RangeMixEditor: RangeOverlay, NSTextFieldDelegate {
     private var fields=[NSTextField]()
     private var categories=[Int]()
     private let pie=RangePie()
     private let apply=NSButton(title: "Apply",target: nil,action: nil)
     private let onApply: ([Double]) throws -> Void
-    init(hand: String, mix: [Double], options: [(category: Int, label: String, enabled: Bool)], onApply: @escaping ([Double]) throws -> Void) {
-        self.onApply=onApply
+    private let originalMix: [Double]
+    override var hasUnsavedChanges: Bool { mix != originalMix }
+    init(hand: String, selection: Set<String>? = nil, mix: [Double], options: [(category: Int, label: String, enabled: Bool)], onApply: @escaping ([Double]) throws -> Void) {
+        self.onApply=onApply; self.originalMix = mix.map { (Double(String(format: "%.8g", $0 * 100)) ?? 0) / 100 }
         super.init(title: hand)
+        let titleHeight = heading.intrinsicContentSize.height + panel.spacing
+        let title = RangeSelectionTitle(selection: selection ?? [hand], height: titleHeight)
+        panel.removeArrangedSubview(heading); heading.removeFromSuperview()
+        panel.insertArrangedSubview(title, at: 0); panel.setCustomSpacing(0, after: title)
         pie.widthAnchor.constraint(equalToConstant: 152).isActive=true
         pie.heightAnchor.constraint(equalToConstant: 152).isActive=true
         let rows=NSStackView(); rows.orientation = .vertical; rows.alignment = .leading; rows.spacing=10
@@ -112,28 +221,42 @@ final class RangeMixEditor: RangeOverlay, NSTextFieldDelegate {
         message.textColor=valid ? .secondaryLabelColor : .systemOrange
         pie.setAccessibilityElement(true); pie.setAccessibilityLabel(message.stringValue)
     }
-    @objc private func commit() {
-        guard let mix=mix else { return }
-        do { try onApply(mix); dismiss() }
-        catch { message.stringValue=String(describing: error); message.textColor = .systemOrange }
+    @objc private func commit() { saveDraftForExit { _ in } }
+    override func saveDraftForExit(completion: @escaping (Bool) -> Void) {
+        do {
+            guard let mix = mix else { throw Failure("Enter valid percentages") }
+            try PreflopRangeProfile.validateMix(mix)
+            try onApply(mix); dismissWithoutPrompt(); completion(true)
+        } catch { message.stringValue = String(describing: error); message.textColor = .systemOrange; completion(false) }
     }
 }
 final class RangeNameEditor: RangeOverlay {
     let name=NSTextField(string: "")
     private let onSave: (String) throws -> Void
-    init(value: String, onSave: @escaping (String) throws -> Void) {
+    var onFinish: ((Bool) -> Void)?
+    private var saved = false
+    init(value: String, title: String = "Save range", onSave: @escaping (String) throws -> Void) {
         self.onSave=onSave
-        super.init(title: "Save range")
-        name.stringValue=value; name.placeholderString="Range name"
+        super.init(title: title)
+        name.stringValue=value; name.placeholderString = title == "Save solve" ? "Solve name" : "Range name"
         name.widthAnchor.constraint(equalToConstant: 412).isActive=true
-        name.setAccessibilityLabel("Range name"); panel.addArrangedSubview(name)
+        name.setAccessibilityLabel(title == "Save solve" ? "Solve name" : "Range name"); panel.addArrangedSubview(name)
         let save=NSButton(title: "Save",target: self,action: #selector(commit))
         let cancel=buttons(apply: save)
         name.nextKeyView=save; save.nextKeyView=cancel; cancel.nextKeyView=name
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    override func dismissWithoutPrompt() {
+        super.dismissWithoutPrompt()
+        let callback = onFinish; onFinish = nil; callback?(saved)
+    }
+    override func saveDraftForExit(completion: @escaping (Bool) -> Void) {
+        let previous = onFinish
+        onFinish = { saved in previous?(saved); completion(saved) }
+        commit()
+    }
     @objc private func commit() {
-        do { try onSave(name.stringValue); dismiss() }
+        do { try onSave(name.stringValue); saved = true; dismissWithoutPrompt() }
         catch { message.stringValue=String(describing: error); message.textColor = .systemOrange }
     }
 }

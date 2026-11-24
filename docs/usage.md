@@ -1,192 +1,190 @@
-# Sui
+# Using Sui
 
-A small native macOS poker range UI and assistant-friendly CLI. Swift + AppKit, with a bundled TexasSolver fork and no web server.
+Build and launch with `./scripts/build.sh` then `open Sui.app`.
+For behavior definitions and current limitations, see [Product](product.md).
+For every menu, gesture and shortcut, see [Interactions](interactions.md).
+The [CLI reference](cli.md) covers terminal commands.
 
-> **100% vibe coded — use at your own risk.** I can’t write Swift, and this is not the level of code quality I typically aim for. This is an experimental personal project; don’t assume the poker strategies or the code are correct.
+## Start a hand
 
-## Build and open
+1. Choose **Preflop** and a table size from 2–9 players.
+2. Choose **NL50**, **NL500** or **Unraked** at the top.
+3. Select an action in the inspector to advance the hand.
+   Preflop mixes show raises first, any call, limp or check next, and fold on the right.
 
-```sh
-./scripts/build.sh
-open build/Sui.app
-# Or, from a normal desktop terminal:
-./build/sui view
-```
+NL500 charts are six-player only. Unraked has no bundled GTO chart: decisions
+start at fold, or check when free, until you edit/load mixes. Imported chart
+settings and provenance are available in tooltips and the [source notes](../assets/solver/preflop/README.md).
+Changing the table, mode or rake starts a new flow. Changed range edits offer
+**Save / Discard / Cancel** first; Cancel keeps the previous selection and hand.
+Save an unnamed preflop hand if you want to return to that flow later.
 
-The app starts **UTG**, six players, with the bundled **NL50-style** mixed charts. Choose **Table** for 2–9 players; changing the table or rake selection starts a new hand. Click the first action tile (or **Start**) to return to the first preflop decision. Completed street solves remain available until a different flop setup is submitted. Click an action under **ACTIONS** to load the next player's response. When betting ends heads-up, choose a flop to continue with the remaining ranges, pot, stacks and seats. Table, rake and pre/postflop selectors disappear after the first action or solve.
+## Create or change a player's range
 
-### Editable preflop ranges
+1. At that player's decision, choose **Edit range**.
+2. Drag a rectangle to select a group. **Shift-click** adds a hand;
+   **Shift-drag** adds another rectangle without clearing earlier sections.
+3. Left-click any selected hand to cycle the whole group to that hand's next legal
+   action, or right-click / Control-click to edit the group's percentages. Raise,
+   Fold and the applicable Limp/Call/Check must total 100%.
+4. After changing mixes, **Save range** appears beside rake. Give the preset a
+   name and save. **Use range** leaves editing, resolving changed mixes first.
 
-The selector beside **Edit range** offers **Default GTO ranges**, **New range…**,
-and your saved ranges for the current table size, position and stakes. New ranges
-clone the current chart and enter edit mode; default chart files are never changed.
-Choose **Edit range** to modify the selected range. While editing, left-click a cell
-to cycle through legal pure actions. Right-click (or Control-click) to open a
-centered editor over the blurred grid. Enter Raise, Fold and one continuation
-percentage: Limp in an unopened pot, Call facing a bet, or Check for the BB's free
-option. The pie updates as you type and Apply requires a 100% total. The grid
-preserves the source action order, so entering edit mode never reverses its splits.
-Outside edit mode, clicking a cell only selects it. Raise sizes follow the source decision,
-with a 2.5 BB opening / 3× re-raise fallback for custom lines absent from the pack.
+The percentage dialog lists the selected hands as compact ranges, such as
+`AKs–ATs, AQo–A9o, AA–TT`. Its title shrinks and wraps without resizing the dialog;
+very long selections scroll inside the title area. Applying percentages updates
+every selected hand. Press **Escape** while the grid is focused to deselect.
+Clicking outside a multi-hand group clears it without editing the clicked hand.
+Click again to edit a single hand; dragging still selects a new rectangle.
 
-**Save range** stores the profile under its name and leaves edit mode.
-**Discard changes** restores the range selected before editing and leaves edit
-mode. Actions, navigation and range selection are disabled until you save or
-discard. Cancelling the save-name panel keeps edit mode open. A dot beside a saved name means
-it has unsaved changes. Each profile retains separate mixes for the decisions you
-edit; unedited decisions start from the imported chart where available. Later
-uncovered custom decisions start from fold (or check with a free option), ready
-for editing. Selecting a saved profile loads its saved mixes. Range edits multiply
-the player's earlier action reach, and those actual weights feed the postflop
-solve. The current flow still limits postflop continuation to two entrants.
+Use **⌘Z** to undo a batch and **⇧⌘Z** to redo it, or choose **Edit → Undo/Redo**.
+These affect range edits, not the hand's betting history. While typing, they undo
+text instead. Saving or discarding the range ends that edit history.
 
-Saved profiles live at `~/Library/Application Support/Sui/preflop-ranges.json`.
-They survive app restarts and are isolated by table size, position and stakes.
+**Discard changes** restores the range from before editing. A changed percentage
+dialog offers Save / Discard / Cancel when closed; Save applies it to the outer
+draft. Cancelling a name dialog keeps the range editor open. Other players'
+presets stay independent. Use history to return to another player's decision.
 
+## Load a range from another table or player
 
-Sui bundles its solver, lookup resources and preflop charts inside the app. There is no range-folder chooser. CLI `list`/`export` retain custom-folder support for inspecting files. No external TexasSolver installation is needed at runtime.
+1. Choose **Load range** beside **Edit range**; editing is not required.
+2. Expand rake → table size → position on the left, or select a parent to browse
+   all its descendants. The ranges appear in the scrollable list on the right.
+3. Click a column header to sort by name, rake, table size, position or creation
+   date. Select a range decision and choose **Load**, or double-click it.
+4. Loading applies the range and returns to play without saving a copy. To change
+   it, choose **Edit range**. **Save range** appears after actual mix edits; saving
+   asks whether to update its source (**Edit range**) or save a copy (**New range**).
 
-The sidebar shows the selected hand as a larger square split by action frequency,
-plus a full-range stacked bar. Full-range percentages count
-actual combinations and current reach, including board blockers postflop. Limps,
-calls and checks use green; preflop raises use orange, folds blue, and all-ins
-purple. Postflop bets/raises progress from light to dark red as their size grows.
-The sidebar scrolls when the action list is long, keeping the window size fixed.
+Position organizes the library; it does not restrict the destination seat.
+Reusing an unchanged preset does not create another saved range.
+The destination hand keeps its table size. Loading an 8-max source into a 9-max
+hand copies that decision's mixes; it does not turn them into a separately solved
+9-max strategy. Bundled GTO data is never overwritten. Unraked offers a blank
+manual baseline and saved presets, not an unlabeled raked GTO substitute.
 
-## Suit combinations
+## Reach and solve the flop
 
-The **♠** button in the lower-left of the selected-hand square expands or
-collapses its suit detail. The aggregate hand square remains above the detail.
-Suited hands show four full graphics with action percentages, ordered spades,
-hearts, diamonds, clubs. Offsuit hands show the twelve valid combinations in
-three columns and four rows. Each row fixes the first card's suit; the three
-cells use the other suits for the second card. Hover a cell for percentages.
-Pairs show their six distinct combinations in a three-column, two-row grid.
-Suit symbols use green clubs, blue diamonds, red hearts and black spades.
+1. Continue preflop until two players remain with chips behind.
+2. If needed, choose **Edit range** to adjust the remaining players' starting
+   ranges independently. Rectangle/Shift selection works here too; click to toggle
+   the group, right-click for percentages, or use Set to give the group one weight.
+   Undo/redo is local to this editor. Choose **Apply** when finished.
+3. Choose bet sizes, re-raise limit and RAM budget.
+4. Choose **Choose flop…**, select three cards, and **Continue**.
 
-Postflop detail uses each exact combo's solver strategy at the current decision,
-with the acting player's action-conditioned reach. Board-blocked and unreachable
-combos are gray; tooltips distinguish these from missing strategy data. They
-are not shown as folds. Changing hands or advancing an action refreshes the
-expanded detail. Preflop libraries only provide hand-class frequencies, so
-the suit cells share those frequencies, as identified in their tooltips.
+Saving a preset is separate from **Apply**. Closing changed starting ranges offers
+Save / Discard / Cancel. Save asks for each changed player's preset name before
+applying and leaving; Discard leaves the hand's ranges unchanged. A preset already
+saved explicitly is not undone by cancelling a later save. Exact-combo starting ranges cannot be flattened through this class
+editor; Sui reports that limitation and retains the original weights.
 
-## Hand history
+Pot, remaining stacks, seat order and ranges carry forward from preflop. Postflop
+is currently heads-up and no-rake under every preflop rake preset.
 
-The separate history strip in the top bar displays colored
-action tiles grouped by Preflop, Flop, Turn and River, with board cards on
-postflop groups. Each tile shows the player, action and BB amount where chips
-were paid. Colors match the action options. Preflop raise amounts are the
-source's raise-to totals; postflop wager amounts are additional chips, matching
-the action buttons. Calls show the amount paid, and checks/folds have no amount.
-Long histories scroll horizontally. Click a street to rewind to its saved starting
-decision; click the first action to start preflop again.
+## Start a standalone postflop spot
 
-## Preflop
+1. Select **Postflop** during setup.
+2. Use **Choose board…** to select 3–5 cards.
+3. Enter the pot and effective **remaining** stack in BB.
+4. Enter OOP and IP ranges, such as `AA,AKs:0.5`, or choose range files with **File…**.
+   **Edit range** also opens the player-weight editor.
+5. Select solver settings and choose **Solve spot**.
 
-Preflop navigation follows downloaded charts, **not newly solved strategies**. Tables use 100 BB stacks, 0.5/1 blinds and no ante. Positions include **HJ**, replacing the old MP label. Each action advances turn order; raises reopen action and folds remove players. The flow ends when everyone else folds or preflop betting is complete.
+## Choose solver settings
 
-The NL50-style cash charts come from Poker Trainer's original `Cash_100_GTO` data, preserving published mixed frequencies. For 3–8 players, matching position charts are reused with absent early seats omitted, as labeled in the main window; they are not separately solved table sizes. Heads-up uses a dedicated SolvePoker MonkerSolver solution (5% rake, 2 BB cap), including limp/check branches and correct BB-first postflop order. The old NL500 pack remains available for **six players only**, with its limited source metadata labeled. No NL500 chart set is supplied for other sizes. Full source links, checksums, rake limitations and the independent six-player sanity comparison are in [chart provenance](../assets/solver/preflop/README.md). Source claims and data transfer were checked; these are not independent equilibrium certificates.
+| Setting | Use |
+| --- | --- |
+| Bet sizes · pot | Select any of 1/4, 1/3, 2/3, 3/4, 1.5x, 3x, All-in. At least one is required; defaults are 1/3 and 1.5x. |
+| Re-raises / street | 0, 1 or 2 raises after the opening bet. Default 2 means bet → raise → reraise, then call/fold. |
+| RAM budget (GiB) | Budget for estimated strategy-array RAM; other allocations can raise total memory use. |
 
-Actions retain the source's sizes: 2.5 BB opening raises, larger reraises, and a 3 BB SB opening size in the cash pack. Call and all-in appear where the chart contains them. A missing response displays **No stored response** instead of inventing a strategy or claiming the hand has ended. Sui carries each player's cumulative action range into postflop; HU conditional action frequencies multiply that player's previous reach. Once two players enter voluntarily, all other seats automatically fold; their posted blinds stay in the pot. A closing call goes directly to the flop; a reraise returns action to the other player. This navigation restriction does not remove the source charts' assumptions about players behind entering multiway pots. Called all-ins have no further decisions.
+Settings affect the next solve. Already solved decisions retain their settings.
+Larger trees need more time and memory. If an estimate exceeds the RAM budget,
+choose **Cancel** to adjust setup, or explicitly raise the budget and retry.
 
-Interactive response charts condition cumulative weights on the acting player's earlier actions. Hands outside that player's reach are gray. Missing reachable weight defaults to Fold. Static CLI file previews still show raw file weights and can override the remainder with `--remainder unassigned|check`.
+## Continue through turn and river
 
-## Postflop
+1. Inspect or choose actions in the solved street.
+2. When betting closes, adjust settings if needed and choose **Choose turn…**
+   or **Choose river…**.
+3. Select a compatible card and **Continue** to solve the next street.
 
-For a hand started preflop, click **Choose flop…** and select three cards. **Continue** computes the next responses, then the same action buttons carry on. The picker has four suit rows with A–2 across each row; selected cards are highlighted, and clicking them again removes them.
+Sui uses the action-conditioned exact combinations, current pot and remaining
+stacks. Board cards cannot be reused. A new street is solved rather than assumed
+to match the previous tree's future strategy. A failed next-street solve leaves
+the prior street available to retry.
 
-To start a standalone postflop spot instead, select **Postflop**, then enter:
+Folds, called all-ins and completed river betting end the decision flow. Sui does
+not deal private cards or choose a showdown winner.
 
-- A board of 3–5 cards using **Choose board…**.
-- Current pot and effective **remaining** stack in BB.
-- OOP and IP ranges, either text such as `AA,AKs:0.5` or file paths. **File…** opens a range file picker.
+## Stop or cancel a running solve
 
-Before solving, use the **Bet sizes · pot** checkboxes to add or remove **1/4, 1/3, 2/3, 3/4, 1.5x, 3x, and All-in**. Select at least one; 1/3 and 1.5x are selected by default. The picker also appears before a preflop handoff and returns at the end of the street before the next turn/river solve. It is hidden while viewing solved decisions, along with RAM and re-raise controls. Changes apply to the next solve; existing solved decisions retain their original sizes.
+- **Stop now** finishes the current iteration and keeps its completed strategy.
+- **Cancel** discards the unfinished run and starts a fresh hand.
 
-**Re-raises / street** selects 0, 1 or 2 raises after the opening bet on every modeled street. The default and maximum are 2: bet → raise → reraise, then call or fold. Zero allows bets and calls but no raises. The choice is remembered, saved with the solve and carried to the next street. Lower limits reduce tree size and RAM use. Changes affect the next solve.
+Progress shows iterations, elapsed time and the latest measured exploitability,
+not a predicted completion time. There is no default GUI time limit. Partial
+preview grids are not saved strategies. A 200-iteration finish is not a guarantee
+that the requested accuracy was reached.
 
-Click **Solve**. Sui runs the real `console_solver` off the UI thread, then displays its strategy. Selected sizes apply to bets, raises and donks on every street. Check, call and fold appear where legal. Selecting All-in adds a separate shove option. Other sizes cap at the remaining stack, and duplicate shoves collapse into one purple action. Sizes below the minimum legal bet/raise are omitted. Fractional BB wagers are preserved by the solver fork. Raise fractions apply to the pot after calling; the displayed BB amount includes that call and is the additional amount paid. More selected sizes increase solve time and memory use.
+## Rewind a decision
 
-Each solve models future play but exports only the current street. Clicking actions within that street loads the solved decisions. At the end of the street, click **Choose turn…** or **Choose river…**, select a card and click **Continue** to solve the next street using the action-conditioned exact combinations, current pot and remaining stacks. Previously used board cards are grayed out and disabled in the picker. Suit-specific weights are preserved. A new solve can differ from the previous tree’s future strategy. The dimmed grid updates after each completed solver iteration, with the iteration count and latest measured exploitability versus the 2% target visible while solving. Progress comes from the solver log, not an estimated completion percentage. The window size stays unchanged. Failed next-street solves leave the prior state available to retry. River check/check, river calls, folds and called all-ins end the decision flow. The app does not deal hidden hole cards or determine a showdown winner.
+- Click an **action tile** to return to the decision before that action, including
+  a raise/reraise within preflop, flop or turn.
+- Click a **street heading/button** or use **Navigate** to return to that street's
+  saved start.
+- Scroll horizontally to inspect long histories.
 
-Postflop is **heads-up, no rake**, using the bundled TexasSolver console fork’s incremental wager amounts. For the automatic handoff, setup comes from the completed preflop line; standalone solves use explicit inputs. Postflop remains no-rake even though the imported preflop library has its own rake assumptions. Folded-player card-removal effects are not modeled. The grid averages suit-specific strategies using the acting player's range weights and previous action frequencies. Board-blocked and zero-reach hands are gray, not folds. The solver's reported exploitability is visible; reaching the iteration cap is not a convergence guarantee.
+Pot, remaining stacks and reach are restored with the node. Automatic folds do
+not have their own decision. Older imported saves may lack enough metadata for
+preflop rewind. A rewind is not an Undo of a saved preset.
 
-Solves use up to 4 threads, a 2% accuracy target, a 200-iteration cap, no suit isomorphism and a current-street strategy dump. Large flop ranges/trees can take substantial memory and time. There is no default time limit. **Cancel** (in the toolbar while solving) stops the active solver, releases its memory and starts a fresh hand. Active runs use the system temporary directory's `sui-solves/` folder. Completed GUI solves move into the durable study library; its packages retain setup, input, log and raw output, plus `preflop.json` for automatic handoffs. Closing or crashing the GUI closes a lifetime pipe and stops its active solver independently of AppKit shutdown callbacks. Switching modes starts a new flow.
+Compatible later streets remain available. **Save solve** or a subsequent action
+saves the new cursor; closing immediately after viewing a rewind returns to the
+previously saved cursor on reopening.
 
-The fork estimates the RAM needed for strategy arrays before training, not disk space. **RAM budget
-(GiB)** is adjustable before each solve and is remembered between app launches.
-Its initial default is half physical RAM, capped at 8 GiB. When the estimate
-exceeds the selected budget, a popup offers **Cancel** or **Raise to N GiB and
-Retry**, where N is the estimate rounded up to a whole GiB (and above the old
-budget). A 19.04 GiB estimate therefore suggests 20 GiB. Cancel leaves the
-current budget and betting setup available to adjust. Retry uses the same
-board, ranges and bet sizes in a fresh solve directory. This also works for
-preflop handoffs and next-street solves.
+## Save and reopen a full hand
 
-The popup says: “If this size is too large, consider reducing the number of bet
-sizes.” The estimate excludes other RAM used by the solver, so increasing the budget
-does not guarantee a successful allocation or convergence.
+1. Choose **Save solve** at the upper right and enter a name.
+2. Later, choose **Load solve** → table size → **Preflop** or **Postflop** → saved item.
+3. Use history or **Navigate → Flop** to return to earlier solved decisions.
 
-## CLI
+A save contains the hand context and links its street strategies. Saving again
+updates/renames that same hand; there is no Save As command yet. The first
+successfully archived street creates an automatic hand record, and later streets
+and actions update it. A manually named preflop hand also updates as play advances.
+Range presets still require their separate **Save range** operation.
 
-```sh
-# Preflop click-through from UTG:
-./build/sui view
+**Import solve…** in the Load solve browser copies a completed folder containing
+`setup.json` and `result.json`. It preserves any known earlier-street links.
+Missing preflop decision metadata cannot be recovered from a standalone street.
 
-# Catalog and export (JSON; bundled default library):
-./build/sui list --position UTG
-# Use an exact spot ID from list with export --position UTG --spot ID
+Do not treat Save solve before a standalone solve as a complete board/form draft
+save; that behavior is still being designed. See [D03](interactions.md#decisions).
+Storage locations and cache reuse rules are in [Saved data](solve-cache.md).
 
-# Explicit chart preview, rather than a click-through session:
-./build/sui view --position UTG
+## Inspect a hand's suit combinations
 
-# Compute a real postflop tree, then open its clickable UI:
-./build/sui postflop --board Qs,8d,7h,2c --pot 4 --stack 10 \
-  --ip-range T9s --oop-range JTs,43s --out /tmp/my-new-postflop
+Select a grid hand, then click **♠**, or use **View → Suit combinations**.
+Hover a combination for its frequencies or unavailable reason. Preflop libraries
+share class frequencies across suits; postflop details use exact combo strategy.
+Blocked or unreachable hands are gray and are not equivalent to Fold.
 
-# Low-level runner for arbitrary TexasSolver input files:
-./build/sui solve --solver-home /path/to/TexasSolver \
-  --input /path/to/commands.txt --out /tmp/my-new-solve --timeout 120
-```
+## Menus and keyboard
 
-`postflop` also accepts `--solver-home` and `--timeout` (optional; no time limit by default). `list` produces exact spot IDs and source paths; `export` requires an exact `--spot` when more than one matches. JSON vectors follow the returned action order. Invalid ranges, duplicate hands, conflicting frequencies and reused output directories are rejected. Small chart export rounding (up to 0.2 percentage points above 100%) is normalized.
+**File**, **Range**, **Navigate**, **Solve** and **View** expose workspace commands
+and disable actions unavailable in the current state. Standard text editing uses
+⌘X / ⌘C / ⌘V / ⌘A; ⌘Q quits. Return submits supported local editor dialogs;
+Escape clears a focused range grid's selection first; otherwise it closes the top
+overlay, prompting for changed range values. **⌘S / ⌘O**
+means **Save range / Load range** while editing a preflop range, and **Save solve /
+Load solve** otherwise. Inside a name or percentage dialog, ⌘S saves/applies that
+dialog; inside the player-range editor, ⌘S/⌘O saves/loads its selected player's
+preset. Background commands never receive these keys through a modal editor. See the [full input reference](interactions.md#keyboard-and-pointer-reference).
 
-The runner uses `console_solver -i input.txt -r resources` in a fresh output directory. It checks process completion and strategy JSON; it never substitutes estimated strategy. macOS approval of the GUI does not necessarily approve the separate `console_solver` executable. Builds are currently local and not notarized.
-
-
-During a GUI solve, the dimmed range grid updates from the solver's latest
-completed iteration. The sidebar and hand selection return with the final result.
-
-The completed iteration count and latest measured exploitability remain visible
-while solving, alongside elapsed time and a spinner. A faint yellow outline pulses
-around the active range, tracing only external edges of adjacent hands.
-**Stop now** keeps the strategy after finishing the current iteration and checking
-its exploitability; **Cancel** discards it. Each iteration traverses both players
-through the full configured tree from the current street to the river.
-
-Click a street in the top bar to return to its starting decision using its saved solve. Returning to **Preflop** opens flop selection and retains the postflop results. Selecting the same flop with the same settings and ranges reuses its result; submitting a different flop setup clears only temporary navigation branches. Completed study packages remain saved. Alternate action and runout branches remain cached during the session. Imported source directories are never deleted.
-
-
-## Saved solves
-
-Completed GUI solves are archived automatically under
-`~/Library/Application Support/Sui/solve-library/`. Click **Saved solves** to
-browse them, reopen a street, or import a completed folder containing `setup.json`
-and `result.json`. Earlier saved streets are restored when their parent packages
-are available. **Show in Finder** opens the library folder for manual management.
-
-An equivalent solve request reuses a saved strategy, even after restarting Sui.
-RAM budget, seat labels and hand-history wording do not affect matching; actual
-ranges, board, pot, stacks, sizes, re-raise cap, solver implementation and lookup
-data do. Results stopped before reaching the target remain available to open
-explicitly, but are not silently substituted for a fresh full solve. Completed
-runs that reach the iteration cap retain their reported convergence information.
-
-Changing flops or resetting never removes a study package. Temporary runs are
-removed only after a successful archive; failed/cancelled run logs remain for
-diagnosis. Partial previews are not saved strategies. If the app dies before
-export completes, the solver exits and that unfinished run cannot be opened as a
-complete solve. Setup is written before launch so a completed temporary export
-can be imported if the GUI dies before archiving it. See [cache format and EV
-extensions](solve-cache.md).
+Leaving changed range edits—through navigation, reset, configuration, window
+close or quit—offers **Save / Discard / Cancel**. The requested action waits for a
+successful save. Cancel, cancelled naming, or a failed write keeps the edits open.
+See [the exit rules](interactions.md#save-and-exit-ordering).

@@ -12,75 +12,51 @@
 
 Dic5Compairer::Dic5Compairer(string dic_dir, int lines)
     : Compairer(std::move(dic_dir), lines) {
-  if (sui::options.dense) {
+  // Written for Sui: decode each dictionary row once for either lookup layout.
+  ifstream input(this->dic_dir);
+  if (!input)
+    throw runtime_error("Cannot open evaluator dictionary");
+
+  const size_t expected = lines - 1;
+  if (sui::options.dense)
     denseRanks.assign(2598960, UINT16_MAX);
-    ifstream input(this->dic_dir);
-    if (!input)
-      throw runtime_error("Cannot open evaluator dictionary");
-    string line;
-    size_t count = 0;
-    while (getline(input, line)) {
-      auto comma = line.find(',');
-      if (comma == string::npos)
-        throw runtime_error("Malformed rank dictionary");
-      uint64_t mask = 0;
-      size_t start = 0;
-      while (start < comma) {
-        if (start + 2 > comma)
-          throw runtime_error("Malformed dictionary card");
-        int card = Card::strCard2int(line.substr(start, 2));
-        if (mask & (uint64_t(1) << card))
-          throw runtime_error("Repeated dictionary card");
-        mask |= uint64_t(1) << card;
-        start += 3;
-      }
-      int rank = stoi(line.substr(comma + 1));
-      if (__builtin_popcountll(mask) != 5 || rank < 0 || rank >= UINT16_MAX)
-        throw runtime_error("Invalid dictionary rank");
-      auto index = denseIndex(mask);
-      if (denseRanks.at(index) != UINT16_MAX)
-        throw runtime_error("Repeated dictionary hand");
-      denseRanks[index] = uint16_t(rank);
-      ++count;
-    }
-    if (count != size_t(lines - 1))
-      throw runtime_error("Incomplete evaluator dictionary");
-    return;
-  }
-  ifstream infile(this->dic_dir);
+  else
+    cardslong2rank.reserve(expected);
+
   string line;
   progressbar bar(lines / 1000);
-  int i = 0;
-  while (std::getline(infile, line)) {
-    vector<string> linesp = string_split(line, ',');
-    if (linesp.size() != 2)
-      throw runtime_error(fmt::format("linesp not correct: {}", line));
-
-    string cards_str = linesp[0];
-    int rank = stoi(linesp[1]);
-    vector<string> cards = string_split(cards_str, '-');
-
-    if (cards.size() != 5)
-      throw runtime_error(fmt::format("cards not correct: {} length {}",
-                                      cards_str, cards.size()));
-
-    // set<string> cards_set;
-    // for(string one_card:cards) cards_set.insert(one_card);
-    // this->card2rank[cards_set] = rank;
-
-    if (this->cardslong2rank.find(Card::boardCards2long(cards)) !=
-        this->cardslong2rank.end()) {
-      throw runtime_error(fmt::format("key repeated: {}", cards_str));
+  size_t count = 0;
+  while (getline(input, line)) {
+    // Five two-character cards separated by hyphens, followed by ",rank".
+    if (line.size() < 16 || line[14] != ',')
+      throw runtime_error("Malformed evaluator dictionary row");
+    uint64_t mask = 0;
+    for (size_t offset = 0; offset < 14; offset += 3) {
+      if (offset > 0 && line[offset - 1] != '-')
+        throw runtime_error("Malformed dictionary card separator");
+      const int card = Card::strCard2int(line.substr(offset, 2));
+      mask |= uint64_t(1) << card;
     }
+    const int rank = stoi(line.substr(15));
+    if (__builtin_popcountll(mask) != 5 || rank < 0 || rank >= UINT16_MAX)
+      throw runtime_error("Invalid evaluator dictionary hand or rank");
 
-    this->cardslong2rank[Card::boardCards2long(cards)] = rank;
-
-    i++;
-    if (i % 1000 == 0) {
+    if (sui::options.dense) {
+      auto& slot = denseRanks.at(denseIndex(mask));
+      if (slot != UINT16_MAX)
+        throw runtime_error("Repeated dictionary hand");
+      slot = static_cast<uint16_t>(rank);
+    } else if (!cardslong2rank.emplace(mask, rank).second) {
+      throw runtime_error("Repeated dictionary hand");
+    }
+    ++count;
+    if (!sui::options.dense && count % 1000 == 0)
       bar.update();
-    }
   }
-  cout << endl;
+  if (!sui::options.dense)
+    cout << endl;
+  if (count != expected)
+    throw runtime_error("Incomplete evaluator dictionary");
 }
 
 Compairer::CompairResult Dic5Compairer::compairRanks(int rank_former, int rank_latter) {
@@ -243,9 +219,24 @@ void Dic5Compairer::validateDictionary(const string &path, int lines) {
   Dic5Compairer old(path, lines);
   sui::options.dense = true;
   Dic5Compairer packed(path, lines);
-  for (const auto &entry : old.cardslong2rank)
-    if (packed.denseRank(entry.first) != entry.second)
+  // Independently decode the source for validation: both tables share a loader.
+  ifstream reference(path);
+  if (!reference)
+    throw runtime_error("Cannot open reference dictionary");
+  string row;
+  size_t checked = 0;
+  while (getline(reference, row)) {
+    const auto fields = string_split(row, ',');
+    if (fields.size() != 2)
+      throw runtime_error("Invalid reference dictionary row");
+    const auto mask = Card::boardCards2long(string_split(fields[0], '-'));
+    const int expected = stoi(fields[1]);
+    if (old.cardslong2rank.at(mask) != expected || packed.denseRank(mask) != expected)
       throw runtime_error("Five-card evaluator mismatch");
+    ++checked;
+  }
+  if (checked != old.cardslong2rank.size())
+    throw runtime_error("Incomplete reference dictionary");
   vector<int> cards;
   for (int i = (lines == 376993 ? 16 : 0); i < 52; ++i)
     cards.push_back(i);

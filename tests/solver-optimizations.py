@@ -5,7 +5,7 @@ sys.dont_write_bytecode=True
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('bench',ROOT/'scripts/profile-solver.py');bench=importlib.util.module_from_spec(spec);spec.loader.exec_module(bench)
-B=ROOT/'build/Sui.app/Contents/Resources/solver/console_solver';RES=B.parent/'resources'
+B=ROOT/'Sui.app/Contents/Resources/solver/console_solver';RES=B.parent/'resources'
 with tempfile.TemporaryDirectory(prefix='sui-optimization-tests-') as tmp:
     work=Path(tmp)
     def run(name,config,flags='baseline',iterations=11,extra=(),ok=True,mode='holdem'):

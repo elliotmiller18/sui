@@ -3,7 +3,7 @@
 import json,os,subprocess,tempfile,time
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-home=root/'build/Sui.app/Contents/Resources/solver'
+home=root/'Sui.app/Contents/Resources/solver'
 script=(root/'tests/fixtures/solver-preview.input.txt').read_text()
 with tempfile.TemporaryDirectory(prefix='sui-preview-test-') as tmp:
     for flags in ['baseline','safe']:

@@ -82,8 +82,8 @@ Packed checkpoint/resume uses a versioned manifest, array checksums and atomic
 file publication after complete iterations. These features are not a hard
 resident-memory cap or a new sampling algorithm. Precision experiments are not
 claimed to produce identical strategies. Details, validation and measured
-tradeoffs: `docs/solver-optimization-experiments.md`; reproducible comparison
-harness: `scripts/profile-solver.py`.
+tradeoffs are documented in the [optimization guide](../../docs/solver-optimization-experiments.md).
+The [comparison harness](../../scripts/profile-solver.py) runs reproducible benchmarks.
 
 The GUI optionally sets `SUI_SOLVER_PREVIEW_PATH`. After each complete two-player
 iteration, the engine atomically replaces that file with only the root decision's
@@ -101,3 +101,10 @@ inherited stdin pipe. EOF/error logs `SUI_PARENT_EXIT` and calls `_exit(125)`;
 parent crashes and SIGKILL cannot leave an orphan solving indefinitely. Ordinary
 CLI runs do not enable this guard. GUI input-file mode does not read stdin for
 commands, so the lifetime channel is independent of solving and export.
+
+The [multiway performance audit](multiway/README.md) records the root range
+normalization and best-response traversal changes, comparative CLI measurements,
+and remaining algorithmic costs.
+
+The [function profile](multiway/function-profile.md) covers single-pass loading of
+five-card ranks and borrowing tree nodes during CFR traversal.

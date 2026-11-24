@@ -6,6 +6,28 @@ not an OS-evictable cache. Saved solves survive resets, new flops and app restar
 The library can browse/open packages and import completed run directories.
 Original imported directories are copied, never moved or deleted.
 
+## Full-hand studies
+
+The user-facing Save solve / Load solve library also stores one versioned JSON
+record per hand under `~/Library/Application Support/Sui/hand-studies/`. These
+records reference immutable strategy packages rather than copying large solver
+exports for each action. Each street reference retains its request-specific input,
+so a shared strategy cache hit never replaces the hand's seat names or history.
+
+A hand records table size, preflop library preset, player profiles, preflop actions,
+starting active-player ranges, street references, the current node's action history,
+and explicit parent links between street references. Its branch tip is separate
+from its current street, allowing a rewind to retain compatible later solves.
+Alternative solved branches remain referenced by the same hand. Saving updates the
+same hand UUID atomically; new hands receive new UUIDs.
+
+Node rewind reconstructs preflop from the saved presets and actions, and replays
+postflop actions against the archived street tree. This restores conditioned
+ranges, commitments, pot and remaining stacks. Automatic preflop folds have no
+independent decision node. Old strategy packages remain readable and can be
+associated into a hand using their existing lineage; missing preflop metadata is
+not guessed.
+
 ## Identity and reuse
 
 A versioned identity stores a canonical request and the actual engine/data

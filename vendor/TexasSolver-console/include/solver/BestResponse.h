@@ -45,7 +45,6 @@ public:
             int nthreads = 1
             );
     float printExploitability(shared_ptr<GameTreeNode> root, int iterationCount, float initial_pot, uint64_t initialBoard);
-    float getBestReponseEv(shared_ptr<GameTreeNode> node, int player,vector<vector<float>> reach_probs, uint64_t initialBoard,int deal);
 
     // Evaluate the average policy, without best-response maximization or training.
     unordered_map<const GameTreeNode*, json> policyEvs(shared_ptr<GameTreeNode> root, uint64_t board);

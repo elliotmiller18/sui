@@ -60,39 +60,45 @@ vector<float> PrivateCardsManager::getInitialReachProb(int player, uint64_t init
 }
 
 void PrivateCardsManager::setRelativeProbs() {
-    int players = this->private_cards.size();
-    for(int player_id = 0; player_id < players;player_id ++){
-        // TODO 这里只考虑了两个玩家的情况
-        int oppo = 1 - player_id;
-        float player_prob_sum = 0;
-
-        for(int i = 0;i < this->private_cards[player_id].size();i ++) {
-            float oppo_prob_sum = 0;
-            PrivateCards* player_card = &this->private_cards[player_id][i];
-            uint64_t player_long = Card::boardInts2long(player_card->get_hands());
-
-            //
-            if (Card::boardsHasIntercept(player_long,this->initialboard)){
-                continue;
-            }
-
-            for (auto oppo_card : this->private_cards[oppo]) {
-                uint64_t oppo_long = Card::boardInts2long(oppo_card.get_hands());
-                if (Card::boardsHasIntercept(oppo_long,this->initialboard)
-                    || Card::boardsHasIntercept(oppo_long,player_long)
-                        ){
-                    continue;
+    // Written for Sui: keep the compatibility sums used to normalize the
+    // root deal. They are invariant across all iterations and policy checks.
+    if (private_cards.size() != 2)
+        throw runtime_error("Root range normalization requires two players");
+    compatibleOpponentWeight.resize(private_cards.size());
+    for (int player = 0; player < 2; ++player) {
+        auto& hands = private_cards[player];
+        const auto& opponents = private_cards[1 - player];
+        auto& compatible = compatibleOpponentWeight[player];
+        compatible.assign(hands.size(), 0);
+        float total = 0;
+        for (size_t i = 0; i < hands.size(); ++i) {
+            const auto mask = hands[i].toBoardLong();
+            if (!(mask & initialboard)) {
+                const auto blocked = initialboard | mask;
+                for (const auto& opponent : opponents) {
+                    if (!(opponent.toBoardLong() & blocked))
+                        compatible[i] += opponent.weight;
                 }
-                oppo_prob_sum += oppo_card.weight;
-
             }
-            player_card->relative_prob = oppo_prob_sum * player_card->weight;
-            player_prob_sum += player_card->relative_prob;
+            hands[i].relative_prob = compatible[i] * hands[i].weight;
+            total += hands[i].relative_prob;
         }
-        for(int i = 0;i < this->private_cards[player_id].size();i ++) {
-            this->private_cards[player_id][i].relative_prob = this->private_cards[player_id][i].relative_prob / player_prob_sum;
-            //player_card.relative_prob = player_card.relative_prob / player_prob_sum;
-        }
-
+        if (total == 0)
+            throw runtime_error("Starting ranges have no compatible deal with positive weight");
+        for (auto& hand : hands)
+            hand.relative_prob /= total;
     }
+}
+
+float PrivateCardsManager::rootExpectedValue(int player, const vector<float>& counterfactualValues) const {
+    const auto& hands = private_cards.at(player);
+    const auto& compatible = compatibleOpponentWeight.at(player);
+    if (counterfactualValues.size() != hands.size())
+        throw runtime_error("Root value count differs from starting range size");
+    float ev = 0;
+    for (size_t i = 0; i < hands.size(); ++i) {
+        if (compatible[i] > 0)
+            ev += counterfactualValues[i] * hands[i].relative_prob / compatible[i];
+    }
+    return ev;
 }

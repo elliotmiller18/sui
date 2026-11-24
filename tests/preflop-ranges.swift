@@ -10,6 +10,18 @@ import Foundation
         defer { try? fm.removeItem(at: temp) }
         let transaction=try Preflop(root: root)
         let stock=try transaction.currentChart()!
+        assert(stock.actions == ["Raise to 2.5bb", "Fold"])
+        let foldFile = stock.spot.actions.first { $0.label == "Fold" }!
+        let raiseFile = stock.spot.actions.first { $0.label == "Raise to 2.5bb" }!
+        let folds = try parseRange(String(contentsOfFile: foldFile.path, encoding: .utf8))
+        let raises = try parseRange(String(contentsOfFile: raiseFile.path, encoding: .utf8))
+        let mixed = hands.first { (raises[$0] ?? 0) > 0 && (folds[$0] ?? 0) > 0 }!
+        let weights = stock.frequencies[mixed]!
+        let storedRaise = raises[mixed]!
+        let expectedRaise = storedRaise / max(1, storedRaise + folds[mixed]!)
+        assert(abs(weights[0] - expectedRaise) < 1e-12)
+        assert(abs(weights[1] - (1 - expectedRaise)) < 1e-12)
+        assert(stock.spot.actions.map(\.label) == stock.actions)
         try transaction.beginRangeEdit()
         assert(transaction.isEditingRange)
         let cloned=try transaction.currentChart()!
@@ -18,8 +30,13 @@ import Foundation
         }
         for hand in hands { assert(segments(stock,hand)==segments(cloned,hand)) }
         let responseOrder=try Preflop(root: solver.appendingPathComponent("preflop"),players: 6,stakes: "NL50")
+        assert(try! responseOrder.currentChart()!.actions == stock.actions)
         try responseOrder.advance("Raise to 2.5bb")
         let beforeResponse=try responseOrder.currentChart()!
+        assert(beforeResponse.actions.last == "Fold")
+        let legacyResponse = try Preflop(root: root)
+        try legacyResponse.advance("Raise to 2.5bb")
+        assert(try! legacyResponse.currentChart()!.actions.last == "Fold")
         try responseOrder.beginRangeEdit()
         let afterResponse=try responseOrder.currentChart()!
         for hand in hands {

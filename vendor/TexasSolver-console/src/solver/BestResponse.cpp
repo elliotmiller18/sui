@@ -49,46 +49,14 @@ float BestResponse::printExploitability(shared_ptr<GameTreeNode> root, int itera
     }
 
     for (int player_id = 0; player_id < this->player_number; player_id++) {
-        float player_exploitability = getBestReponseEv(root, player_id, reach_probs, initialBoard, 0);
+        const auto values = bestResponse(root, player_id, reach_probs, initialBoard, 0);
+        float player_exploitability = pcm.rootExpectedValue(player_id, values);
         exploitible += player_exploitability;
         cout << (fmt::format("player {} exploitability {}", player_id, player_exploitability)) << endl;
     }
     float total_exploitability = exploitible / this->player_number / initial_pot * 100;
     cout << (fmt::format("Total exploitability {} precent", total_exploitability)) << endl;
     return total_exploitability;
-}
-
-float BestResponse::getBestReponseEv(shared_ptr<GameTreeNode> node, int player, vector<vector<float>> reach_probs,
-                                     uint64_t initialBoard, int deal) {
-    float ev = 0;
-    //考虑（1）相对的手牌 proability,(2)被场面和对手ban掉的手牌
-    const vector<float>& private_cards_evs = bestResponse(node, player, reach_probs, initialBoard, deal);
-    vector<PrivateCards>& player_combo = this->private_combos[player];
-    vector<PrivateCards>& oppo_combo = this->private_combos[1 - player];
-
-    for(int player_hand = 0;player_hand < player_combo.size();player_hand ++){
-        float one_payoff = private_cards_evs[player_hand];
-        PrivateCards& one_player_hand = (player_combo)[player_hand];
-        uint64_t private_long = one_player_hand.toBoardLong();
-        if(Card::boardsHasIntercept(private_long,initialBoard)){
-            continue;
-        }
-        float oppo_sum = 0;
-
-        for(int oppo_hand = 0;oppo_hand < oppo_combo.size();oppo_hand ++){
-            PrivateCards& one_oppo_hand = (oppo_combo)[oppo_hand];
-            uint64_t private_long_oppo = one_oppo_hand.toBoardLong();
-            if(Card::boardsHasIntercept(private_long,private_long_oppo)
-               || Card::boardsHasIntercept(private_long_oppo,initialBoard)){
-                continue;
-            }
-            oppo_sum += one_oppo_hand.weight;
-        }
-        ev +=  one_payoff * one_player_hand.relative_prob / oppo_sum;
-
-    }
-
-    return ev;
 }
 
 vector<float> BestResponse::bestResponse(shared_ptr<GameTreeNode> node, int player,const vector<vector<float>>& reach_probs,
@@ -306,23 +274,14 @@ BestResponse::actionBestResponse(shared_ptr<ActionNode> node, int player, const 
         }
 #endif
 
-        // Written for Sui by us: sequential sibling actions reuse a call-local reach matrix.
-        // Recursive calls own separate matrices, so this does not share mutable scratch state.
-        vector<vector<float>> next_reach_probs(this->player_number);
-        for (int i = 0; i < this->player_number; ++i) next_reach_probs[i].resize(reach_probs[i].size());
-        for(int action_ind = 0;action_ind < node->getChildrens().size();action_ind ++){
-            for(int i = 0;i < this->player_number;i ++){
-                if(i == node->getPlayer()) {
-                    int private_combo_numbers = reach_probs[i].size();
-                    for (int j = 0; j < private_combo_numbers; j++) {
-                        next_reach_probs[i][j] =
-                                reach_probs[node->getPlayer()][j] * node_strategy[action_ind * private_combo_numbers + j];
-                    }
-                }else{
-                    next_reach_probs[i].assign(reach_probs[i].begin(),reach_probs[i].end());
-                }
+        // Written for Sui: only the acting seat's reach changes between siblings.
+        const int actor = node->getPlayer();
+        auto next_reach_probs = reach_probs;
+        const auto& actorReach = reach_probs[actor];
+        for (size_t action_ind = 0; action_ind < node->getChildrens().size(); ++action_ind) {
+            for (size_t hand = 0; hand < actorReach.size(); ++hand) {
+                next_reach_probs[actor][hand] = actorReach[hand] * node_strategy[action_ind * actorReach.size() + hand];
             }
-
 
             shared_ptr<GameTreeNode> one_child = node->getChildrens()[action_ind];
 

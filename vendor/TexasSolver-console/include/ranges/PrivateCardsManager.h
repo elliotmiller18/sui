@@ -12,6 +12,8 @@ private:
     int player_number;
     uint64_t initialboard;
     vector<vector<int>> card_player_index;
+    // Written for Sui: fixed root range weights, indexed like private_cards.
+    vector<vector<float>> compatibleOpponentWeight;
 public:
     PrivateCardsManager();
     PrivateCardsManager(vector<vector<PrivateCards>> private_cards,int player_number,uint64_t initialboard);
@@ -19,6 +21,7 @@ public:
     int indPlayer2Player(int from_player,int to_player,int index);
     vector<float> getInitialReachProb(int player,uint64_t initialboard);
     void setRelativeProbs();
+    float rootExpectedValue(int player, const vector<float>& counterfactualValues) const;
 };
 
 #endif //TEXASSOLVER_PRIVATECARDSMANAGER_H

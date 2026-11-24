@@ -225,3 +225,57 @@ final class SolveCache {
         } catch { try? FileManager.default.removeItem(at: file); throw error }
     }
 }
+
+// One user-facing study references immutable cached strategies across the hand.
+// Request-specific input stays here because identical strategies can be reused
+// with different seat names, preflop histories and player presets.
+struct StudyStreet: Codable {
+    var id = UUID()
+    var parentID: UUID?
+    let solveID: UUID
+    let input: PostflopInput
+}
+struct HandStudy: Codable {
+    var version = 1
+    var id = UUID()
+    var name: String
+    var updated = Date()
+    var players: Int
+    var stakes: String
+    var profiles: [String:PreflopRangeProfile]
+    var preflopActions: [HandHistoryAction]
+    var handoff: PostflopHandoff?
+    var streets = [StudyStreet]()
+    var history = [HandHistoryAction]()
+    var currentSolveID: UUID?
+    var currentStreetID: UUID?
+    var lineTipID: UUID?
+    func activeLine() throws -> [StudyStreet] {
+        guard let current = lineTipID ?? currentStreetID else { return streets }
+        var line = [StudyStreet](), seen = Set<UUID>(), cursor: UUID? = current
+        while let id = cursor {
+            guard seen.insert(id).inserted, let street = streets.first(where: { $0.id == id }) else { throw Failure("Invalid study street history") }
+            line.append(street); cursor = street.parentID
+        }
+        return line.reversed()
+    }
+}
+final class HandStudyStore {
+    let directory: URL
+    init(directory: URL = FileManager.default.urls(for: .applicationSupportDirectory,in: .userDomainMask)[0].appendingPathComponent("Sui/hand-studies")) { self.directory = directory }
+    func entries() throws -> [HandStudy] {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }.map {
+                let study = try decoder.decode(HandStudy.self, from: Data(contentsOf: $0))
+                guard study.version == 1 else { throw Failure("Unsupported hand study") }
+                return study
+            }.sorted { $0.updated > $1.updated }
+    }
+    func save(_ study: HandStudy) throws {
+        guard (2...9).contains(study.players), !study.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure("Invalid study") }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try SolveCache.encode(study).write(to: directory.appendingPathComponent(study.id.uuidString + ".json"), options: .atomic)
+    }
+}

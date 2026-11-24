@@ -17,7 +17,7 @@ final class ComboCell: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
-        NSColor(calibratedWhite: 0.20, alpha: 1).setFill(); path.fill()
+        SuiStyle.elevated.setFill(); path.fill()
         NSGraphicsContext.saveGraphicsState(); path.addClip()
         if combo.status == .available {
             var x = rect.minX

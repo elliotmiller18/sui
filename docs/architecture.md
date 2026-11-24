@@ -1,5 +1,9 @@
 # Architecture
 
+[Product](product.md) owns feature behavior; [Interactions](interactions.md) owns
+commands, menus, input and availability; [Usage](usage.md) owns task instructions.
+This document describes the mechanisms behind those contracts.
+
 `Sources/main.swift` handles CLI commands and starts the AppKit UI in
 `Desktop.swift`. `CardPicker.swift` supplies the board selector. `Core.swift`
 parses hand ranges and creates grid charts with combination-weighted totals.
@@ -43,12 +47,13 @@ upstream GUI build. `build-solver.sh` bundles its OpenMP dependency using a
 relative loader path, expands the lookup tables and includes corresponding
 engine source and licenses. `build.sh` compiles Swift and writes `Info.plist`.
 The SDK/overlay fallback accommodates mixed Apple Swift 5.10 installations
-without changing system files.
+without changing system files. The finished bundle is `Sui.app` at the repo
+root. `build/sui` points to the bundled executable for terminal use.
 
 Tests run against an isolated copy, including real narrow-range solver calls.
 Their workspace, output, and compiler caches are removed by `scripts/test.sh`.
 
-The Save range slot becomes Cancel during a solve and stays enabled. It cancels the current process, escalates
+The workspace Edit range slot becomes Cancel during a solve and stays enabled. It cancels the current process, escalates
 to SIGKILL if needed after two seconds, and waits for worker completion before
 resetting the hand. Cancelled results are discarded. Each solve uses a fresh
 controller, so cancellation cannot poison later solves. CLI users may still
@@ -60,7 +65,7 @@ PostflopHandoff and PostflopInput carry these into postflop. Postflop appends an
 action only after validation, before mutating the pot/stack used for its label,
 and copies history into nextStreetInput. Setup JSON retains prior-street history.
 Desktop draws the record as colored tiles grouped by street in a separate
-scrolling panel. Table/rake/mode controls are setup-only. Betting/RAM controls
+scrolling panel. Table/mode controls are setup-only; rake remains at the top and is disabled during editing/solving. Betting/RAM controls
 are visible for initial solves and pending next-street solves, then hidden
 while navigating a solved street. Each next-street solve can change sizes
 without changing the already-solved earlier street.
@@ -77,7 +82,7 @@ The console engine also has opt-in implementation experiments selected by
 `--optimizations` or `SUI_SOLVER_OPTIMIZATIONS`. Sui forwards its optional
 `--solver-optimizations` selection to child solvers; omission retains baseline
 behavior. Exact and reduced-precision presets, checkpoint format, file-backed
-state limitations and profiling results are documented in
+state limitations and benchmarking commands are documented in
 [solver-optimization-experiments.md](solver-optimization-experiments.md).
 
 Editable preflop profiles are stored by table size, seat and stakes in the user's
@@ -121,3 +126,68 @@ remaining space. ActionHistoryScrollView clamps scrolling after layout, hides
 the indicator when content fits, follows appended actions, and preserves the
 position of unchanged history. Rewinding to shorter history resets to the start;
 rebuilding the street buttons does not change the viewport width.
+
+## Commands and modal ownership
+
+`Commands.swift` defines stable `SuiCommandID` values, visible names and menu
+groups. `SuiCommands` builds app-owned menus, binds buttons and rechecks
+availability on dispatch. `Desktop.commandEnabled` and `performCommand` provide
+workspace policy and handling. Quit and standard Edit actions remain on AppKit's
+native responder chain. Save/load key equivalents are refreshed from the preflop edit context: exactly
+one File or Range pair owns ⌘S/⌘O. Modal RangeOverlay instances handle their own
+save/load equivalents, including when a text field owns first responder.
+
+`RangeOverlay.present/dismiss` refreshes bound command buttons as modal ownership
+changes. Menu validation and dispatch reject background actions while a sheet or
+in-window overlay owns focus. Rendering a new hand/street refreshes controls after
+the state transition, so a newly available flop/card command is not left disabled.
+
+Data-dependent poker actions and history tiles retain their action-key/index
+arguments. They are not one menu command per possible hand/action. HandStudyStore
+stores full-hand context separately from immutable strategy packages; see
+[Saved data](solve-cache.md) for current cursor, branch-tip and ancestry behavior.
+
+Preflop keeps a rollback snapshot and a prepared edit baseline. Dirty detection
+compares against the baseline and unchanged imported profile snapshots, so merely
+entering an editor, creating its clone, or reusing a loaded preset is not treated
+as a user change. Use range ends a clean transaction while retaining the copied
+profiles in the hand, without a preset-library write. Discard restores the entry
+snapshot. Position scopes organize the library; import remaps into the active
+seat rather than restricting use to the source position. Desktop.resolveRangeEdits coordinates one
+Save/Discard/Cancel choice across modal range drafts and the outer transaction.
+RangeNameEditor reports completion after dismissal; continuation callbacks run
+only after successful writes, never after cancelled names or invalid input.
+Starting-player exits save every changed player's preset before applying.
+NSWindowDelegate.windowShouldClose and applicationShouldTerminate use the same
+coordinator; application termination waits for asynchronous naming to finish.
+
+## Group range editing and undo
+
+Grid separates a selection gesture from an edit: mouse-down/drag/up computes a
+rectangle, Shift unions it with the previous selection, and a non-drag click
+invokes a group edit. Pointer endpoints clamp to the grid; preview/collapsed grids
+reject editing. Selection is retained through chart redraws. External contour
+segments and a subtle fill distinguish selected cells without outlining every
+interior border.
+
+Preflop.setMix validates a whole group before updating a single profile value;
+cycleHands derives one next action from the reference hand. RangeEditHistory is a
+bounded, 200-step before/after history with redo invalidation on new data edits.
+Desktop snapshots player profiles, selected hands and focus; ActiveRangesEditor
+owns an equivalent local history for weights and imported preset origins.
+Selection-only changes do not create undo entries. Save/discard clears the
+preflop transaction's history. Edit commands prefer the focused text view's native
+UndoManager and never undo through a modal editor into its background.
+
+RangeSelectionTitle compresses exact contiguous kicker/pair runs. It consumes the
+old heading plus its following gap as a fixed scroll viewport, chooses a fitting
+font and wraps. Even an unusually fragmented selection cannot increase the
+percentage dialog's size or displace its pie/inputs.
+
+RangePresetPicker uses a native NSOutlineView for rake/table/position categories
+and an NSTableView for source decisions. Selecting a parent includes descendants;
+column sort descriptors control the right-hand list. Presets record an optional
+creation date, preserving unknown dates for old libraries. Loading performs an
+atomic transaction, remaps legal actions, and ends editing without a store write.
+Dirty detection compares strategy values with tolerance rather than profile names
+or other display metadata. Save range is visible only for actual strategy changes.

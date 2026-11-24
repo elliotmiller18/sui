@@ -30,7 +30,7 @@ cmake -S scripts/solver -B build/solver -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_OSX_SYSROOT="$SDK" \
     -DOMP_INCLUDE="$PWD/build/omp-include" -DOMP_LIBRARY="$LLVM_ROOT/lib/libomp.dylib"
 cmake --build build/solver -j 4
-DEST=build/Sui.app/Contents/Resources/solver
+DEST=Sui.app/Contents/Resources/solver
 mkdir -p "$DEST"
 cp build/solver/console_solver "$DEST/console_solver"
 cp -f "$LLVM_ROOT/lib/libomp.dylib" "$DEST/libomp.dylib"

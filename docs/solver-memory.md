@@ -1,6 +1,6 @@
 # Solver memory audit
 
-Audit date: 2026-11-03. This examines the vendored console engine and the actual
+Historical measurements from 2026-11-03. This audit examined the vendored console engine and the actual
 Th/7c/6d, pot 6.5 BB, remaining stack 97.5 BB request. The memory-only comparison kept the betting tree, ranges, float precision,
 raise limit and solve target unchanged. Those historical measurements used
 engine raise_limit=4 (the opening bet plus up to three raises). The app now
@@ -67,85 +67,33 @@ The comparison uses a fresh child process for each peak-RSS measurement and
 cleans its temporary binaries' output/log directories. It does not ship the
 baseline binary. `scripts/test.sh` remains the regular regression suite.
 
-## Other opportunities, ranked
+## Current memory options
 
-1. **Compact the hand-evaluator lookup.** `Dic5Compairer` stores the 2,598,960
-   five-card lookup entries in an `unordered_map<uint64_t, int>`. A dense
-   combinatorial index with 16-bit ranks would need about 5 MiB for ranks,
-   instead of millions of separately allocated hash nodes and buckets. This
-   could reduce the relatively fixed ~133 MiB small-solve footprint substantially.
-   It needs exhaustive lookup validation, missing-key handling, and a rank-query
-   speed comparison for both Hold'em and short deck. Not implemented in this
-   pass; it is smaller than the multi-GiB training-state saving above.
-2. **Compact cached hand records.** River caches still copy `PrivateCards`,
-   including its two-card vector, into every ranked record. A compact record
-   containing rank, reach index and card IDs/mask could avoid that allocation.
-   Borrowing pointers into the original ranges is another option, but needs
-   an explicit lifetime contract. This is a cache optimization, not a reduction
-   of the two main strategy arrays.
-3. **Avoid storing board-blocked hand slots.** Future-state arrays currently
-   retain the original flop-compatible hand dimensions even when later cards
-   collide with some hands. At a flop, excluding these slots is approximately
-   4.1% on the turn and 8.1% on the river, averaged over future boards. It needs
-   stable compact hand-index maps across CFR, best response and strategy export;
-   this is more invasive than deleting a redundant cache.
-4. **Use proven suit symmetries where available.** The fork already implements
-   this, but it is disabled by the app and disabled by the engine for exact
-   combo inputs. Preflight also currently assumes no symmetry reduction. The
-   user's rainbow Th/7c/6d board has no interchangeable suits under the current
-   algorithm, so enabling this flag would not solve that particular case.
-   Monotone/two-suit boards can benefit. Validating weighted range symmetries
-   and a symmetry-aware estimate would be necessary before changing defaults.
-5. **Reduce transient allocation churn.** Moving the initial trainable-slot
-   vector rather than copying it, and reusing traversal scratch, can improve
-   setup/allocator traffic. These are smaller peak-RAM wins than persistent
-   per-state arrays. Several traversal copy reductions were already present.
+The app checks estimated strategy storage against the selected budget before
+training. This estimate covers the regret and average-strategy arrays.
+The evaluator, river-rank cache, temporary buffers and allocator overhead
+also use memory. Peak resident memory is a separate runtime measurement.
 
-Reduced-precision floats or smaller betting trees can save much more, but
-change numerical behavior or the poker model. They are not interchangeable
-with the exact-layout optimizations above. There is no action-abstraction or
-precision change in this pass.
+The console's [optimization switches](solver-optimization-experiments.md)
+include dense rank lookup, compact cached hands, packed strategy arrays and
+board-blocked hand compaction. The `safe` preset retains float32 strategy
+storage. `memory` compresses cumulative average-strategy storage and `all`
+also compresses regrets and changes check scheduling. Smaller betting trees
+change the available actions and should be compared separately from changes
+to the storage layout.
 
-## Disk-backed work: two separate features
+The GUI disables suit isomorphism. The console can use it with suitable input
+ranges and disables it when either range contains exact combos.
 
-**Checkpoint/resume** saves a consistent training state and lets the process
-exit. It does not, by itself, let an oversized state fit into RAM when resumed.
-The existing strategy JSON is not a checkpoint: it contains normalized average
-strategies, not the complete regret and cumulative-strategy arrays.
-`DiscountedCfrTrainable::dump_strategy(true)` currently explicitly rejects state
-storage, so resumability is not an existing hidden switch.
+## Checkpoints and mapped storage
 
-A first checkpoint design should stop only after a complete iteration (both
-player updates). Save the iteration, both arrays for every allocated
-node/public-deal state, stable node/deal/hand indices, exact ranges/weights,
-board, pot/stacks, betting settings, algorithm parameters and source/format
-version. The sum cache removed above need not be saved. Preserve float bits.
-Use a manifest, checksums and temporary files followed by an atomic publish;
-reject mismatched trees and incomplete checkpoints. Cached hand rankings can
-be rebuilt. Test resumed versus uninterrupted results at fixed iteration
-counts, including cancellation during save and corrupted checkpoint files.
+The console supports checkpoint/resume for deterministic packed-state runs.
+A checkpoint includes complete training state at an iteration boundary.
+Exported strategy JSON contains the normalized strategy for study.
 
-**Bounded-RAM training** additionally needs an evictable backing store, not just
-save/load. A plausible next design is contiguous regret/average slabs grouped
-by public deal/subtree, with an index, a bounded cache and pinned pages for
-active recursive/OpenMP users. Scheduling should process a chunk while it is
-resident, then flush/evict it. A file mapping alone delegates eviction to the
-OS and does not provide a strict RAM budget.
-
-This solver visits future states during each player traversal and best-response
-pass. Loading and rewriting multi-GiB state every pass can produce substantial
-SSD traffic; paging without a locality-aware traversal could replace the RAM
-problem with I/O stalls. Parent payoff aggregation and two-player update order
-must stay consistent. A design should therefore specify cache ownership,
-pinning, parallelism, dirty-write recovery and I/O limits before implementation.
-
-Recommendation: keep the two verified low-cost reductions first, profile the
-compact evaluator/cache opportunities next, then design checkpoint/resume as a
-separate feature. Treat bounded-RAM out-of-core training as a further project,
-with measured I/O costs and an explicit consistency model.
-
-Follow-up: the historical recommendations above were investigated and implemented
-as opt-in experiments in [solver-optimization-experiments.md](solver-optimization-experiments.md),
-including packed arrays, blocked-hand compaction, dense evaluation, compact
-ranking caches and reduced precision. The baseline layout described here remains
-available without an optimization flag.
+The separate `mapped` experiment stores packed arrays in temporary file
+mappings. macOS can page those arrays to disk. It does not enforce a resident
+memory limit. A bounded-RAM solver would require explicit eviction and a
+traversal schedule that limits repeated SSD traffic. See the
+[optimization guide](solver-optimization-experiments.md) for commands and
+format limitations.

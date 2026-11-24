@@ -21,9 +21,14 @@ with tempfile.TemporaryDirectory(prefix='sui smoke ') as temp:
     args = ('export', '--ranges', root, '--position', 'BTN')
     chart = json.loads(run(*args).stdout)
     assert len(chart['frequencies']) == 169
-    assert chart['frequencies']['AKs'] == [0.5, 0.25, 0.25]
-    assert chart['frequencies']['AA'] == [0, 1, 0]
-    assert chart['actions'][-1] == 'Fold'
+    assert chart['actions'] == ['Raise (size unspecified)', 'Call', 'Fold']
+    assert chart['frequencies']['AKs'] == [0.25, 0.5, 0.25]
+    assert chart['frequencies']['AA'] == [1, 0, 0]
+    (root / 'B_fold.txt').write_text('AKs:0.1')
+    explicit_fold = json.loads(run(*args).stdout)
+    assert explicit_fold['actions'] == chart['actions']
+    assert abs(explicit_fold['frequencies']['AKs'][-1] - 0.25) < 1e-9
+    (root / 'B_fold.txt').unlink()
     assert abs(sum(chart['frequencies']['AKo']) - 1) < 1e-9
     assert json.loads(run(*args, '--remainder', 'unassigned').stdout)['actions'][-1] == 'Unassigned'
     (root / 'B_call.txt').write_text('AA:0.5')

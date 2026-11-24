@@ -88,6 +88,34 @@ func actionLabel(_ raw: String) -> String? {
         return nil
     }
 }
+// Display order is independent of range file order and saved mix indices.
+enum PreflopActionKind: Int, CaseIterable {
+    case raise, passive, fold, other
+
+    init(label: String) {
+        let label = label.lowercased()
+        switch label {
+        case "all-in": self = .raise
+        case "call", "check", "limp": self = .passive
+        case "fold": self = .fold
+        default: self = label.hasPrefix("raise") ? .raise : .other
+        }
+    }
+
+    static func displayLess(_ lhs: String, _ rhs: String) -> Bool {
+        let left = Self(label: lhs), right = Self(label: rhs)
+        return left == right ? lhs < rhs : left.rawValue < right.rawValue
+    }
+
+    func mixIndex(usesLimp: Bool) -> Int? {
+        switch self {
+        case .raise: return 3
+        case .passive: return usesLimp ? 2 : 1
+        case .fold: return 0
+        case .other: return nil
+        }
+    }
+}
 // Only sibling action files at the same decision are combined. A *_range file
 // describes one player's range at a leaf, not a set of action frequencies.
 func catalog(_ root: URL) throws -> [Spot] {
@@ -116,7 +144,7 @@ func catalog(_ root: URL) throws -> [Spot] {
     }
     return groups.values.map { spot in
         var s = spot
-        s.actions.sort { $0.label < $1.label }
+        s.actions.sort { PreflopActionKind.displayLess($0.label, $1.label) }
         return s
     }.sorted { $0.id < $1.id }
 }
@@ -202,6 +230,7 @@ func chart(_ spot: Spot, remainder: String, raiseBB: String?) throws -> Chart {
     let residual = remainder.capitalized
     let residualIndex = labels.firstIndex(of: residual) ?? labels.count
     if residualIndex == labels.count { labels.append(residual) }
+    let displayIndices = labels.indices.sorted { PreflopActionKind.displayLess(labels[$0], labels[$1]) }
     var values = [String: [Double]]()
     for hand in hands {
         var row = ranges.map { $0[hand] ?? 0 }
@@ -211,10 +240,10 @@ func chart(_ spot: Spot, remainder: String, raiseBB: String?) throws -> Chart {
         if sum > 1 { row = row.map { $0 / sum } }
         if residualIndex == row.count { row.append(0) }
         row[residualIndex] += max(0, 1 - sum)
-        values[hand] = row
+        values[hand] = displayIndices.map { row[$0] }
     }
     return Chart(source: "Imported preflop library — not a fresh solve", spot: spot,
-                 note: "File weights shown as supplied; not conditioned on earlier actions. Missing weight: \(residual.lowercased()).", actions: labels, frequencies: values)
+                 note: "File weights shown as supplied; not conditioned on earlier actions. Missing weight: \(residual.lowercased()).", actions: displayIndices.map { labels[$0] }, frequencies: values)
 }
 func json<T: Encodable>(_ value: T) throws -> String {
     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -225,7 +254,7 @@ func defaultSolver() -> URL? {
     let candidates = [
         Bundle.main.resourceURL?.appendingPathComponent("solver"),
         executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/solver"),
-        executable.deletingLastPathComponent().appendingPathComponent("Sui.app/Contents/Resources/solver")
+        executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sui.app/Contents/Resources/solver")
     ].compactMap { $0 }
     return candidates.first { FileManager.default.isExecutableFile(atPath: $0.appendingPathComponent("console_solver").path) && FileManager.default.fileExists(atPath: $0.appendingPathComponent("resources").path) }
 }
@@ -262,4 +291,55 @@ struct HandGridGeometry {
         guard x.isFinite,y.isFinite,x>=0,y>=0,x<width,y<height else { return nil }
         return min(12,Int(y/cellHeight))*13+min(12,Int(x/cellWidth))
     }
+}
+
+// Range-edit history is separate from hand navigation and native text undo.
+final class RangeEditHistory<State: Equatable> {
+    private var past = [(before: State, after: State)]()
+    private var future = [(before: State, after: State)]()
+    var canUndo: Bool { !past.isEmpty }
+    var canRedo: Bool { !future.isEmpty }
+    func record(before: State, after: State) {
+        guard before != after else { return }
+        past.append((before,after)); future.removeAll()
+        if past.count > 200 { past.removeFirst() }
+    }
+    func undo() -> State? {
+        guard let change = past.popLast() else { return nil }
+        future.append(change); return change.before
+    }
+    func redo() -> State? {
+        guard let change = future.popLast() else { return nil }
+        past.append(change); return change.after
+    }
+    func removeAll() { past.removeAll(); future.removeAll() }
+}
+
+func rectangularHands(from start: Int, through end: Int) -> Set<String> {
+    guard hands.indices.contains(start), hands.indices.contains(end) else { return [] }
+    let rows = min(start / 13,end / 13)...max(start / 13,end / 13)
+    let columns = min(start % 13,end % 13)...max(start % 13,end % 13)
+    return Set(rows.flatMap { row in columns.map { hands[row * 13 + $0] } })
+}
+
+// Compress only consecutive kickers within a rank/suit category; gaps and
+// suited/offsuit boundaries never imply hands that were not selected.
+func compactHandSelection(_ selection: Set<String>) -> String {
+    var parts = [String]()
+    func runs(_ candidates: [String]) {
+        var run = [String]()
+        func flush() {
+            if let first = run.first { parts.append(run.count > 1 ? first + "–" + run.last! : first) }
+            run.removeAll()
+        }
+        for hand in candidates {
+            if selection.contains(hand) { run.append(hand) } else { flush() }
+        }
+        flush()
+    }
+    for suffix in ["s","o"] {
+        for index in 0..<ranks.count - 1 { runs(ranks[(index + 1)...].map { ranks[index] + $0 + suffix }) }
+    }
+    runs(ranks.map { $0 + $0 })
+    return parts.joined(separator: ", ")
 }

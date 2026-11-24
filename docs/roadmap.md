@@ -9,7 +9,7 @@ gitignored and holds local profiling reports and experiment data.
   changes the postflop inputs; it does not solve the preceding preflop decisions.
 - [x] **Cached solves for repeated studying.** Save completed solves durably,
   browse and reopen them across app launches, and reuse matching requests.
-  Implemented as an automatic durable library, with Saved solves browsing,
+  Implemented as an automatic durable library, with Load solve browsing,
   import and matching-request reuse. Identity includes effective exact ranges,
   board, pot, stacks, tree settings, solver/data fingerprints and implementation
   options. Saved packages survive resets and new flops. See [solve cache](solve-cache.md).
@@ -31,7 +31,8 @@ gitignored and holds local profiling reports and experiment data.
   (for example, heads-up continuation after a fixed open), betting abstraction,
   rake and stack assumptions. Full nine-player preflop equilibrium solving is a
   separate, much larger problem; the current app navigates imported charts.
+- [ ] **Multiway postflop solving.** The current engine solves two players.
+  The [solver performance audit](../vendor/TexasSolver-console/multiway/README.md)
+  records the work completed so far and the next showdown experiment.
 
-Next: finish EV display, then node locking. Investigate a narrowly scoped preflop solver separately.
-Editable ranges make useful opponent studies possible before that solver exists;
-node locking extends them to specific postflop mistakes.
+Interaction decisions and current behavior gaps are tracked in [Interactions](interactions.md#decisions).

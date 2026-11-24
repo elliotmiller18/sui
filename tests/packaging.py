@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-home = root / 'build/Sui.app/Contents/Resources/solver'
+home = root / 'Sui.app/Contents/Resources/solver'
 expected = {
     'card5_dic_sorted.txt': '13e0f4bd3cb99388caec49b36f98b98b70ae30407cbd740d880db65ed4db5e7b',
     'card5_dic_sorted_shortdeck.txt': 'a608bd84cb340ae4918ceab1447faf754c24b22e8f6cb64e054c2fa6f7ec8d78',

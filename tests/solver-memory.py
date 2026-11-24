@@ -13,8 +13,8 @@ import time
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--before', type=Path, required=True, help='Baseline binary beside its libomp.dylib')
-parser.add_argument('--after', type=Path, default=root / 'build/Sui.app/Contents/Resources/solver/console_solver')
-parser.add_argument('--resources', type=Path, default=root / 'build/Sui.app/Contents/Resources/solver/resources')
+parser.add_argument('--after', type=Path, default=root / 'Sui.app/Contents/Resources/solver/console_solver')
+parser.add_argument('--resources', type=Path, default=root / 'Sui.app/Contents/Resources/solver/resources')
 parser.add_argument('--preflight-input', type=Path, help='Optional large input; estimate only, never train it')
 args = parser.parse_args()
 binaries = {'before': args.before.resolve(), 'after': args.after.resolve()}

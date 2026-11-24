@@ -3,7 +3,7 @@
 import json, os, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-HOME=ROOT/'build/Sui.app/Contents/Resources/solver'
+HOME=ROOT/'Sui.app/Contents/Resources/solver'
 SCRIPT='''set_pot 6
 set_effective_stack 5
 set_board Qs,4h,2c,8d,9s

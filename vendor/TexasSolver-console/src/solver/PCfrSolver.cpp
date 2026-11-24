@@ -256,36 +256,40 @@ vector<int> PCfrSolver::getAllAbstractionDeal(int deal){
     return all_deal;
 }
 
-vector<float> PCfrSolver::cfr(int player, shared_ptr<GameTreeNode> node, const vector<float> &reach_probs, int iter,
-                                    uint64_t current_board,int deal) {
-    switch(node->getType()) {
-        case GameTreeNode::ACTION: {
-            shared_ptr<ActionNode> action_node = (sui::options.dispatch ? std::static_pointer_cast<ActionNode>(node) : std::dynamic_pointer_cast<ActionNode>(node));
-            return actionUtility(player, action_node, reach_probs, iter, current_board,deal);
-        }case GameTreeNode::SHOWDOWN: {
-            shared_ptr<ShowdownNode> showdown_node = (sui::options.dispatch ? std::static_pointer_cast<ShowdownNode>(node) : std::dynamic_pointer_cast<ShowdownNode>(node));
-            return showdownUtility(player, showdown_node, reach_probs, iter, current_board,deal);
-        }case GameTreeNode::TERMINAL: {
-            shared_ptr<TerminalNode> terminal_node = (sui::options.dispatch ? std::static_pointer_cast<TerminalNode>(node) : std::dynamic_pointer_cast<TerminalNode>(node));
-            return terminalUtility(player, terminal_node, reach_probs, iter, current_board,deal);
-        }case GameTreeNode::CHANCE: {
-            shared_ptr<ChanceNode> chance_node = (sui::options.dispatch ? std::static_pointer_cast<ChanceNode>(node) : std::dynamic_pointer_cast<ChanceNode>(node));
-            return chanceUtility(player, chance_node, reach_probs, iter, current_board,deal);
-        }default:
+namespace {
+// The tree owns every node until all workers finish this traversal.
+template <typename T>
+T& traversalNode(GameTreeNode& node) {
+    return sui::options.dispatch ? static_cast<T&>(node) : dynamic_cast<T&>(node);
+}
+}
+
+vector<float> PCfrSolver::cfr(int player, GameTreeNode& node, const vector<float>& reach_probs,
+                              int iter, uint64_t current_board, int deal) {
+    switch (node.getType()) {
+        case GameTreeNode::ACTION:
+            return actionUtility(player, traversalNode<ActionNode>(node), reach_probs, iter, current_board, deal);
+        case GameTreeNode::SHOWDOWN:
+            return showdownUtility(player, traversalNode<ShowdownNode>(node), reach_probs, iter, current_board, deal);
+        case GameTreeNode::TERMINAL:
+            return terminalUtility(player, traversalNode<TerminalNode>(node), reach_probs, iter, current_board, deal);
+        case GameTreeNode::CHANCE:
+            return chanceUtility(player, traversalNode<ChanceNode>(node), reach_probs, iter, current_board, deal);
+        default:
             throw runtime_error("node type unknown");
     }
 }
 
 vector<float>
-PCfrSolver::chanceUtility(int player, shared_ptr<ChanceNode> node, const vector<float> &reach_probs, int iter,
+PCfrSolver::chanceUtility(int player, ChanceNode& node, const vector<float> &reach_probs, int iter,
                          uint64_t current_board,int deal) {
     vector<Card>& cards = this->deck.getCards();
     //float[] cardWeights = getCardsWeights(player,reach_probs[1 - player],current_board);
 
-    int card_num = node->getCards().size();
+    int card_num = node.getCards().size();
     if(card_num % 4 != 0) throw runtime_error("card num cannot round 4");
     // 可能的发牌情况,2代表每个人的holecard是两张
-    int possible_deals = node->getCards().size() - Card::long2board(current_board).size() - 2;
+    int possible_deals = node.getCards().size() - Card::long2board(current_board).size() - 2;
     int oppo = 1 - player;
 
     //vector<float> chance_utility(reach_probs[player].size());
@@ -294,16 +298,16 @@ PCfrSolver::chanceUtility(int player, shared_ptr<ChanceNode> node, const vector<
 
     int random_deal = 0;
     if(this->monteCarolAlg==MonteCarolAlg::PUBLIC) {
-        if (this->round_deal[GameTreeNode::gameRound2int(node->getRound())] == -1) {
+        if (this->round_deal[GameTreeNode::gameRound2int(node.getRound())] == -1) {
             random_deal = random(1, possible_deals + 1 + 2);
-            this->round_deal[GameTreeNode::gameRound2int(node->getRound())] = random_deal;
+            this->round_deal[GameTreeNode::gameRound2int(node.getRound())] = random_deal;
         } else {
-            random_deal = this->round_deal[GameTreeNode::gameRound2int(node->getRound())];
+            random_deal = this->round_deal[GameTreeNode::gameRound2int(node.getRound())];
         }
     }
-    //vector<vector<vector<float>>> arr_new_reach_probs = vector<vector<vector<float>>>(node->getCards().size());
+    //vector<vector<vector<float>>> arr_new_reach_probs = vector<vector<vector<float>>>(node.getCards().size());
 
-    vector<vector<float>> results(node->getCards().size());
+    vector<vector<float>> results(node.getCards().size());
     //fill(results.begin(),results.end(),nullptr);
 
     vector<float> multiplier;
@@ -317,14 +321,14 @@ PCfrSolver::chanceUtility(int player, shared_ptr<ChanceNode> node, const vector<
             for (int i = 0; i < 4; i++) {
                 int i_card = card_base * 4 + i;
                 if (i == cardr) {
-                    Card *one_card = const_cast<Card *>(&(node->getCards()[i_card]));
+                    Card *one_card = const_cast<Card *>(&(node.getCards()[i_card]));
                     uint64_t card_long = Card::boardInt2long(
                             one_card->getCardInt());
                     if (!Card::boardsHasIntercept(card_long, current_board)) {
                         multiplier_num += 1;
                     }
                 } else {
-                    Card *one_card = const_cast<Card *>(&(node->getCards()[i_card]));
+                    Card *one_card = const_cast<Card *>(&(node.getCards()[i_card]));
                     uint64_t card_long = Card::boardInt2long(
                             one_card->getCardInt());
                     if (!Card::boardsHasIntercept(card_long, current_board)) {
@@ -336,12 +340,12 @@ PCfrSolver::chanceUtility(int player, shared_ptr<ChanceNode> node, const vector<
         }
     }
 
+    const auto child = node.getChildren();
     vector<int> valid_cards;
-    valid_cards.reserve(node->getCards().size());
+    valid_cards.reserve(node.getCards().size());
 
-    for(int card = 0;card < node->getCards().size();card ++) {
-        shared_ptr<GameTreeNode> one_child = node->getChildren();
-        Card *one_card = const_cast<Card *>(&(node->getCards()[card]));
+    for(int card = 0;card < node.getCards().size();card ++) {
+        Card *one_card = const_cast<Card *>(&(node.getCards()[card]));
         uint64_t card_long = Card::boardInt2long(one_card->getCardInt());//Card::boardCards2long(new Card[]{one_card});
         if (Card::boardsHasIntercept(card_long, current_board)) continue;
         if (iter <= this->warmup && multiplier[card] == 0) continue;
@@ -352,8 +356,7 @@ PCfrSolver::chanceUtility(int player, shared_ptr<ChanceNode> node, const vector<
     #pragma omp parallel for schedule(static)
     for(int valid_ind = 0;valid_ind < valid_cards.size();valid_ind++) {
         int card = valid_cards[valid_ind];
-        shared_ptr<GameTreeNode> one_child = node->getChildren();
-        Card *one_card = const_cast<Card *>(&(node->getCards()[card]));
+        Card *one_card = const_cast<Card *>(&(node.getCards()[card]));
         uint64_t card_long = Card::boardInt2long(one_card->getCardInt());//Card::boardCards2long(new Card[]{one_card});
 
         uint64_t new_board_long = current_board | card_long;
@@ -406,17 +409,17 @@ PCfrSolver::chanceUtility(int player, shared_ptr<ChanceNode> node, const vector<
         } else{
             throw runtime_error(fmt::format("deal out of range : {} ",deal));
         }
-        if(this->distributing_task && node->getRound() == this->split_round) {
+        if(this->distributing_task && node.getRound() == this->split_round) {
             results[one_card->getNumberInDeckInt()] = vector<float>(this->ranges[player].size());
             //TaskParams taskParams = TaskParams();
         }else {
             // Written for Sui by us: move the returned vector directly into its result slot.
-            results[one_card->getNumberInDeckInt()] = this->cfr(player, one_child, new_reach_probs, iter, new_board_long, new_deal);
+            results[one_card->getNumberInDeckInt()] = this->cfr(player, *child, new_reach_probs, iter, new_board_long, new_deal);
         }
     }
 
-    for(int card = 0;card < node->getCards().size();card ++) {
-        Card *one_card = const_cast<Card *>(&(node->getCards()[card]));
+    for(int card = 0;card < node.getCards().size();card ++) {
+        Card *one_card = const_cast<Card *>(&(node.getCards()[card]));
         // Written for Sui by us: borrow ordinary results; only suit permutation needs a copy.
         vector<float> permuted_utility;
         const vector<float>* utility = &results[one_card->getNumberInDeckInt()];
@@ -459,30 +462,22 @@ PCfrSolver::chanceUtility(int player, shared_ptr<ChanceNode> node, const vector<
 }
 
 vector<float>
-PCfrSolver::actionUtility(int player, shared_ptr<ActionNode> node, const vector<float> &reach_probs, int iter,
+PCfrSolver::actionUtility(int player, ActionNode& node, const vector<float> &reach_probs, int iter,
                          uint64_t current_board,int deal) {
-    int oppo = 1 - player;
-    const vector<PrivateCards>& node_player_private_cards = this->ranges[node->getPlayer()];
+    const int node_player = node.getPlayer();
+    const vector<PrivateCards>& node_player_private_cards = this->ranges[node_player];
 
     vector<float> payoffs = vector<float>(this->ranges[player].size());
     fill(payoffs.begin(),payoffs.end(),0);
-    vector<shared_ptr<GameTreeNode>>& children =  node->getChildrens();
-    vector<GameActions>& actions =  node->getActions();
+    vector<shared_ptr<GameTreeNode>>& children =  node.getChildrens();
+    vector<GameActions>& actions =  node.getActions();
 
     shared_ptr<Trainable> trainableOwner;
     Trainable* trainable;
 
-    /*
-    if(iter <= this->warmup){
-        vector<int> deals = this->getAllAbstractionDeal(deal);
-        trainable = node->getTrainable(deals[0]);
-    }else{
-        trainableOwner=sui::options.borrowState?nullptr:node->getTrainable(deal);
-    trainable=sui::options.borrowState?node->borrowTrainable(deal):trainableOwner.get();
-    }
-     */
-    trainableOwner=sui::options.borrowState?nullptr:node->getTrainable(deal);
-    trainable=sui::options.borrowState?node->borrowTrainable(deal):trainableOwner.get();
+
+    trainableOwner=sui::options.borrowState?nullptr:node.getTrainable(deal);
+    trainable=sui::options.borrowState?node.borrowTrainable(deal):trainableOwner.get();
 
 #ifdef DEBUG
     if(trainable == nullptr){
@@ -493,7 +488,7 @@ PCfrSolver::actionUtility(int player, shared_ptr<ActionNode> node, const vector<
     const vector<float> current_strategy = trainable->getcurrentStrategy();
 #ifdef DEBUG
     if (current_strategy.size() != actions.size() * node_player_private_cards.size()) {
-        node->printHistory();
+        node.printHistory();
         throw runtime_error(fmt::format(
                 "length not match {} - {} \n action size {} private_card size {}"
                 ,current_strategy.size()
@@ -507,7 +502,6 @@ PCfrSolver::actionUtility(int player, shared_ptr<ActionNode> node, const vector<
     //为了节省计算成本将action regret 存在一位数组而不是二维数组中，两个纬度分别是（该infoset有多少动作,该palyer有多少holecard）
     // Written for Sui by us: regrets are allocated only for the updating player below;
     // results already owns each action utility, so no duplicate utility matrix is needed.
-    int node_player = node->getPlayer();
 
     const bool stream=sui::options.stream && node_player!=player;
     vector<vector<float>> results(stream?1:actions.size());
@@ -522,11 +516,11 @@ PCfrSolver::actionUtility(int player, shared_ptr<ActionNode> node, const vector<
                 new_reach_prob[hand_id] = reach_probs[hand_id] * strategy_prob;
             }
             //#pragma omp task shared(results,action_id)
-            results[stream?0:action_id] = this->cfr(player, children[action_id], new_reach_prob, iter,
+            results[stream?0:action_id] = this->cfr(player, *children[action_id], new_reach_prob, iter,
                                            current_board,deal);
         }else {
             //#pragma omp task shared(results,action_id)
-            results[action_id] = this->cfr(player, children[action_id], reach_probs, iter,
+            results[action_id] = this->cfr(player, *children[action_id], reach_probs, iter,
                                            current_board,deal);
         }
 
@@ -547,8 +541,8 @@ PCfrSolver::actionUtility(int player, shared_ptr<ActionNode> node, const vector<
 #ifdef DEBUG
         if (action_utilities.size() != payoffs.size()) {
             cout << ("errmsg") << endl;
-            cout << (fmt::format("node player {} ", node->getPlayer())) << endl;
-            node->printHistory();
+            cout << (fmt::format("node player {} ", node.getPlayer())) << endl;
+            node.printHistory();
             throw runtime_error(
                     fmt::format(
                             "action and payoff length not match {} - {}", action_utilities.size(),
@@ -559,7 +553,7 @@ PCfrSolver::actionUtility(int player, shared_ptr<ActionNode> node, const vector<
 #endif
 
         for (int hand_id = 0; hand_id < action_utilities.size(); hand_id++) {
-            if (player == node->getPlayer()) {
+            if (player == node_player) {
                 float strategy_prob = current_strategy[hand_id + action_id * node_player_private_cards.size()];
                 payoffs[hand_id] += strategy_prob * (action_utilities)[hand_id];
             } else {
@@ -569,7 +563,7 @@ PCfrSolver::actionUtility(int player, shared_ptr<ActionNode> node, const vector<
     }
 
 
-    if (player == node->getPlayer()) {
+    if (player == node_player) {
         // Written for Sui by us: opponent nodes never consume a regret buffer.
         sui::Scratch<float> regretScratch(actions.size()*node_player_private_cards.size());
         auto& regrets=regretScratch.value;
@@ -589,7 +583,7 @@ PCfrSolver::actionUtility(int player, shared_ptr<ActionNode> node, const vector<
                 trainable->updateRegrets(regrets, iter + 1, reach_probs);
             }/*else if(iter < this->warmup){
             vector<int> deals = this->getAllAbstractionDeal(deal);
-            shared_ptr<Trainable> one_trainable = node->getTrainable(deals[0]);
+            shared_ptr<Trainable> one_trainable = node.getTrainable(deals[0]);
             one_trainable->updateRegrets(regrets, iter + 1, reach_probs[player]);
             }*/
             else {
@@ -597,7 +591,7 @@ PCfrSolver::actionUtility(int player, shared_ptr<ActionNode> node, const vector<
                 vector<int> deals = this->getAllAbstractionDeal(deal);
                 shared_ptr<Trainable> standard_trainable = nullptr;
                 for (int one_deal : deals) {
-                    shared_ptr<Trainable> one_trainable = node->getTrainable(one_deal);
+                    shared_ptr<Trainable> one_trainable = node.getTrainable(one_deal);
                     if (standard_trainable == nullptr) {
                         one_trainable->updateRegrets(regrets, iter + 1, reach_probs);
                         standard_trainable = one_trainable;
@@ -613,12 +607,12 @@ PCfrSolver::actionUtility(int player, shared_ptr<ActionNode> node, const vector<
 }
 
 vector<float>
-PCfrSolver::showdownUtility(int player, shared_ptr<ShowdownNode> node, const vector<float> &reach_probs,
+PCfrSolver::showdownUtility(int player, ShowdownNode& node, const vector<float> &reach_probs,
                            int iter, uint64_t current_board,int deal) {
     // player win时候player的收益，player lose的时候收益明显为-player_payoff
     int oppo = 1 - player;
-    float win_payoff = node->get_payoffs(ShowdownNode::ShowDownResult::NOTTIE,player,player);
-    float lose_payoff = node->get_payoffs(ShowdownNode::ShowDownResult::NOTTIE,oppo,player);
+    float win_payoff = node.get_payoffs(ShowdownNode::ShowDownResult::NOTTIE,player,player);
+    float lose_payoff = node.get_payoffs(ShowdownNode::ShowDownResult::NOTTIE,oppo,player);
     const vector<PrivateCards>& player_private_cards = this->ranges[player];
     const vector<PrivateCards>& oppo_private_cards = this->ranges[oppo];
 
@@ -628,7 +622,7 @@ PCfrSolver::showdownUtility(int player, shared_ptr<ShowdownNode> node, const vec
     vector<float> payoffs = vector<float>(player_private_cards.size());
 
     float winsum = 0;
-    sui::CardSums card_winsum(sui::options.stack);//node->card_sum;
+    sui::CardSums card_winsum(sui::options.stack);//node.card_sum;
     fill(card_winsum.begin(),card_winsum.end(),0);
 
     int j = 0;
@@ -671,9 +665,9 @@ PCfrSolver::showdownUtility(int player, shared_ptr<ShowdownNode> node, const vec
 }
 
 vector<float>
-PCfrSolver::terminalUtility(int player, shared_ptr<TerminalNode> node, const vector<float> &reach_prob, int iter,
+PCfrSolver::terminalUtility(int player, TerminalNode& node, const vector<float> &reach_prob, int iter,
                            uint64_t current_board,int deal) {
-    float player_payoff = sui::options.scalar ? node->payoff(player) : node->get_payoffs()[player];
+    float player_payoff = sui::options.scalar ? node.payoff(player) : node.get_payoffs()[player];
 
     int oppo = 1 - player;
     const vector<PrivateCards>& player_hand = playerHands(player);
@@ -825,7 +819,7 @@ void PCfrSolver::train() {
                 //#pragma omp single
                 {
                     //this->distributing_task = true;
-                    cfr(player_id, this->tree->getRoot(), reach_probs[1 - player_id], i, this->initial_board_long,0);
+                    cfr(player_id, *this->tree->getRoot(), reach_probs[1 - player_id], i, this->initial_board_long,0);
                     //throw runtime_error("returning...");
                 }
             }

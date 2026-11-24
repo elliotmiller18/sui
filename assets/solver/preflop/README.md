@@ -74,6 +74,19 @@ players. See ../PROVENANCE.md. The filename suggests NL500, but detailed rake,
 solver authorship and convergence metadata are unavailable. Sui labels this
 limitation. Other sizes do not substitute NL50 charts under an NL500 label.
 
+## Unraked manual mode
+
+Unraked currently has no bundled source charts. It uses editable per-player
+presets with blank decisions (fold or check), without loading either raked pack.
+Saved presets retain the Unraked scope. Existing raked presets can still be copied
+explicitly through Load range; doing so does not turn them into unraked GTO data.
+
+Source research on 2026-11-18 found GTO Wizard's official live-cash announcement:
+https://blog.gtowizard.com/live-cash-solutions-and-4000-new-scenarios-for-cash-mtt-formats/
+It lists 8-max ChipEV/no-rake solutions including 100 BB and multiple opening
+sizes. No redistributable download with verified settings was imported. The
+other bundled packs above remain labeled with their original rake assumptions.
+
 ## Reproduce extraction
 
 Download the two exact source chunks above, then run:

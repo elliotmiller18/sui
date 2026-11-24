@@ -118,6 +118,7 @@ struct SolverNode: Decodable {
     let dealcards: [String: SolverNode]?
 }
 final class Postflop {
+    let input: PostflopInput
     private(set) var node: SolverNode
     private(set) var board: [String]
     private(set) var pot: Double
@@ -145,6 +146,7 @@ final class Postflop {
         }.sorted()
     }
     init(input: PostflopInput, output: URL, preview: Bool = false) throws {
+        self.input = input
         self.actionHistory = input.actionHistory
         self.raiseLimit = input.raiseLimit
         self.storageBudgetGiB = input.storageBudgetGiB
@@ -222,6 +224,23 @@ final class Postflop {
         else if calledAllIn { ending = "All-in called — no further decisions." }
         else if terminal { ending = "Hand ended — showdown." }
         if let next = next { node = next }
+    }
+    func rewound(to actionCount: Int) throws -> Postflop {
+        guard (input.actionHistory.count...actionHistory.count).contains(actionCount) else { throw Failure("Decision belongs to another street") }
+        let restored = try Postflop(input: input, output: URL(fileURLWithPath: resultPath))
+        while restored.actionHistory.count < actionCount {
+            let recorded = actionHistory[restored.actionHistory.count]
+            guard let action = restored.actions.first(where: { restored.label($0) == recorded.action }) else { throw Failure("Saved action is unavailable") }
+            try restored.advance(action)
+        }
+        return restored
+    }
+    func replay(_ history: [HandHistoryAction]) throws {
+        guard history.starts(with: input.actionHistory) else { throw Failure("History does not match this solve") }
+        for recorded in history.dropFirst(input.actionHistory.count) {
+            guard recorded.board == board, let action = actions.first(where: { label($0) == recorded.action }) else { throw Failure("Saved action is unavailable") }
+            try advance(action)
+        }
     }
     func nextStreetInput(_ card: String) throws -> PostflopInput {
         guard needsCard, nextCards.contains(card), remaining.min()! > 0 else { throw Failure("Card unavailable for these ranges") }
