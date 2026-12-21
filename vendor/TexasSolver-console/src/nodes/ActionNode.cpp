@@ -56,7 +56,7 @@ void ActionNode::setChildrens(const vector<shared_ptr<GameTreeNode>> &childrens)
     ActionNode::childrens = childrens;
 }
 
-void ActionNode::setPacked(shared_ptr<DealLayout> layout,vector<PrivateCards>* range){player_privates=range;packed=make_shared<PackedStore>(*this,*range,std::move(layout));}
+void ActionNode::setPacked(shared_ptr<DealLayout> layout,vector<PrivateCards>* range,bool compactRiver){player_privates=range;packed=make_shared<PackedStore>(*this,*range,std::move(layout),compactRiver);}
 
 Trainable* ActionNode::borrowTrainable(int i,bool create){
     // The caller holds the action node for the entire traversal frame. Its store
@@ -65,4 +65,17 @@ Trainable* ActionNode::borrowTrainable(int i,bool create){
     if(i<0||i>=trainables.size())throw runtime_error("Trainable index out of bounds");
     if(!trainables[i]&&create)trainables[i]=make_shared<DiscountedCfrTrainable>(player_privates,*this);
     return trainables[i].get();
+}
+
+void ActionNode::applyLocks(vector<float>& strategy) const {
+    for (const auto& row : lockedHands)
+        for (size_t a = 0; a < row.second.size(); ++a)
+            strategy[a * player_privates->size() + row.first] = row.second[a];
+}
+
+json ActionNode::exportStrategy(Trainable& state) const {
+    json result = state.dump_strategy(false);
+    for (const auto& row : lockedHands)
+        result["strategy"][player_privates->at(row.first).toString()] = row.second;
+    return result;
 }

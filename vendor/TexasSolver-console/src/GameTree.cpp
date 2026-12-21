@@ -37,9 +37,9 @@ GameTree::GameTree(Deck deck,
                    float big_blind,
                    float stack,
                    GameTreeBuildingSettings buildingSettings,
-                   float allin_threshold
-){
-    Rule rule = Rule(deck,oop_commit,ip_commit,current_round,raise_limit,small_blind,big_blind,stack,buildingSettings,allin_threshold);
+                   float allin_threshold, bool currentStreetOnly
+) : currentStreetOnly(currentStreetOnly) {
+    Rule rule(oop_commit,ip_commit,current_round,raise_limit,small_blind,big_blind,stack,buildingSettings,allin_threshold);
     int current_player = 1;
     this->deck = deck;
     GameTreeNode::GameRound round = GameTreeNode::intToGameRound(rule.current_round);
@@ -64,7 +64,7 @@ shared_ptr<GameTreeNode> GameTree::__build(shared_ptr<GameTreeNode> node, Rule r
         }case GameTreeNode::TERMINAL: {
             break;
         }case GameTreeNode::CHANCE: {
-            this->buildChance(std::dynamic_pointer_cast<ChanceNode>(node),rule);
+            if (!currentStreetOnly) this->buildChance(std::dynamic_pointer_cast<ChanceNode>(node),rule);
             break;
         }default:
             throw runtime_error("node type unknown");

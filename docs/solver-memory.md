@@ -85,15 +85,14 @@ to the storage layout.
 The GUI disables suit isomorphism. The console can use it with suitable input
 ranges and disables it when either range contains exact combos.
 
-## Checkpoints and mapped storage
+## Checkpoints and compact river storage
 
 The console supports checkpoint/resume for deterministic packed-state runs.
 A checkpoint includes complete training state at an iteration boundary.
 Exported strategy JSON contains the normalized strategy for study.
 
-The separate `mapped` experiment stores packed arrays in temporary file
-mappings. macOS can page those arrays to disk. It does not enforce a resident
-memory limit. A bounded-RAM solver would require explicit eviction and a
-traversal schedule that limits repeated SSD traffic. See the
+The [compact river option](solver-river-storage.md) stores future river
+averages in RAM and recomputes probability vectors on demand. The solver
+rejects an oversized layout before training. See the
 [optimization guide](solver-optimization-experiments.md) for commands and
 format limitations.

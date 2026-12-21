@@ -7,6 +7,23 @@ import Foundation
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: directory) }
         let logURL = directory.appendingPathComponent("solver.log")
+        // A large root frame crosses read boundaries. Only a complete frame
+        // can replace the previous one, even if the solver exits mid-write.
+        let stream = Pipe(), frames = SolverControl()
+        let payload = Data(repeating: 65, count: 150_000)
+        try Data().write(to: logURL)
+        let sink = try FileHandle(forWritingTo: logURL)
+        DispatchQueue.global().async {
+            let writer = stream.fileHandleForWriting
+            writer.write(Data("first\nSUI_PREVIEW: old\nSUI_PREVIEW: ".utf8))
+            writer.write(payload)
+            writer.write(Data("\nlast\nSUI_PREVIEW: unfinished".utf8))
+            writer.closeFile()
+        }
+        frames.drainOutput(stream.fileHandleForReading, log: sink)
+        try sink.close()
+        assert(frames.takePreview() == payload && frames.takePreview() == nil)
+        assert(try! Data(contentsOf: logURL) == Data("first\nlast\n".utf8))
         let message = "SUI_MEMORY_LIMIT: Estimated strategy storage 19.0 GiB exceeds the 8.0 GiB solver budget."
         let exact = SolverStorageLimit(log: "SUI_MEMORY_REQUIRED_MB: 19497.0000001\n" + message, budgetGiB: 8, logURL: logURL)!
         assert(exact.suggestedBudgetGiB == 20)
@@ -24,6 +41,7 @@ import Foundation
         let script = """
         #!/bin/sh
         printf '%s' "$SUI_SOLVER_MEMORY_LIMIT_MB" > budget.txt
+        printf '%s' "$SUI_SOLVER_OPTIMIZATIONS" > options.txt
         if [ "$SUI_SOLVER_MEMORY_LIMIT_MB" != '20480.0' ]; then
             printf 'SUI_MEMORY_REQUIRED_MB: 19497.0000001\\nSUI_MEMORY_LIMIT: Estimated strategy storage 19.0 GiB exceeds the 8.0 GiB solver budget.\\n'
             exit 1
@@ -35,6 +53,7 @@ import Foundation
         var input = try PostflopInput(board: "Qs,8d,7h,2c,3s", pot: "6.5", stack: "20.5", ip: "T9s", oop: "JTs,43s")
         input.betSizes = [.quarter, .allin]; input.storageBudgetGiB = 8
         input.raiseLimit = 1
+        input.lowMemory = true
         let first = directory.appendingPathComponent("first")
         do {
             _ = try solvePostflop(input, home: home, output: first)
@@ -53,12 +72,16 @@ import Foundation
         assert(firstScript == retryScript)
         let saved = try JSONDecoder().decode(PostflopInput.self, from: Data(contentsOf: retry.appendingPathComponent("setup.json")))
         assert(saved.storageBudgetGiB == 20 && saved.raiseLimit == 1)
-        let request = directory.appendingPathComponent("request.txt")
-        try input.script().write(to: request, atomically: true, encoding: .utf8)
+        assert(saved.lowMemory == true)
+        for location in [first, retry] {
+            let options = try String(contentsOf: location.appendingPathComponent("options.txt"), encoding: .utf8)
+            assert(options == "safe,compact-river")
+        }
+        let request = input.script()
         for budget in [0, -1, Double.nan, Double.infinity, Double.greatestFiniteMagnitude] {
             let output = directory.appendingPathComponent(UUID().uuidString)
             do {
-                try runSolver(home: home, input: request, output: output, seconds: 1, storageBudgetGiB: budget)
+                try runSolver(home: home, script: request, output: output, seconds: 1, storageBudgetGiB: budget)
                 fatalError("Invalid budget accepted")
             } catch { assert(!fm.fileExists(atPath: output.path)) }
         }
@@ -77,17 +100,17 @@ import Foundation
         }
         let start = ProcessInfo.processInfo.systemUptime
         do {
-            try runSolver(home: home, input: request, output: cancellable, control: control)
+            try runSolver(home: home, script: request, output: cancellable, control: control, livePreview: true)
             fatalError("Cancelled result accepted")
         } catch { assert(error is SolverCancelled, String(describing: error)) }
         assert(ProcessInfo.processInfo.systemUptime - start < 8)
         try "#!/bin/sh\nprintf '%s' '{\"strategy\":{}}' > result.json\n".write(to: binary, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
         let next = directory.appendingPathComponent("after-reset")
-        try runSolver(home: home, input: request, output: next, control: SolverControl())
+        try runSolver(home: home, script: request, output: next, control: SolverControl())
         let preCancelled = SolverControl(); preCancelled.cancel()
         do {
-            try runSolver(home: home, input: request, output: directory.appendingPathComponent("pre-cancelled"), control: preCancelled)
+            try runSolver(home: home, script: request, output: directory.appendingPathComponent("pre-cancelled"), control: preCancelled)
             fatalError("Pre-cancelled solve accepted")
         } catch { assert(error is SolverCancelled, String(describing: error)) }
         print("Cancellation passed: no-deadline wait, forced stop, pre-launch cancel and fresh-controller restart.")

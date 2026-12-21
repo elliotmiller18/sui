@@ -51,4 +51,22 @@ with tempfile.TemporaryDirectory(prefix='sui-engine-errors-') as directory:
     assert 'SUI_MEMORY_LIMIT:' in result.stdout + result.stderr
     assert 'SUI_MEMORY_REQUIRED_MB:' in result.stdout + result.stderr
     assert not (work / 'result.json').exists()
+    # Malformed dictionaries must fail before the deliberately tiny
+    # strategy limit can fire. Exercise chunk splits, CRLF and EOF.
+    tables = work / 'compairer'
+    tables.mkdir()
+    first = b'2c-2d-2h-2s-3c,166'
+    for payload, message in [
+        (first, 'Incomplete evaluator dictionary'),
+        (first + b'\r\n' + first, 'Repeated dictionary hand'),
+        (first.replace(b'2c', b'1x'), 'Invalid evaluator card'),
+        (first + b'junk', 'Invalid evaluator dictionary hand or rank'),
+        (first.replace(b'166', b'65535'), 'Invalid evaluator dictionary hand or rank'),
+        (b'0' * (128 * 1024), 'Invalid evaluator dictionary stream'),
+    ]:
+        (tables / 'card5_dic_sorted.txt').write_bytes(payload)
+        invalid = subprocess.run([str(home / 'console_solver'), '-i', 'input.txt', '-r', str(work),
+                                  '--optimizations', 'safe'], cwd=work, env=env,
+                                 text=True, capture_output=True, timeout=10)
+        assert invalid.returncode == 1 and message in invalid.stderr, invalid.stderr
 print('Packaging passed: lookup hashes, clean resources, licenses, source, relative OpenMP and real memory rejection.')

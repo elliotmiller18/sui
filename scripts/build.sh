@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 command -v swiftc >/dev/null 2>&1 || { echo 'Install Xcode Command Line Tools (xcode-select --install).' >&2; exit 1; }
 mkdir -p Sui.app/Contents/MacOS
 ./scripts/build-solver.sh
+cp assets/Sui.icns Sui.app/Contents/Resources/Sui.icns
 # Use the SDK matching Apple's Swift 5.10 when that older toolchain is installed.
 SDK="$(xcrun --show-sdk-path)"
 if swiftc --version | /usr/bin/grep -q 'Swift version 5.10' && [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX14.4.sdk ]; then
@@ -28,6 +29,7 @@ cat > Sui.app/Contents/Info.plist <<'PLIST'
 <key>CFBundleExecutable</key><string>sui</string>
 <key>CFBundleIdentifier</key><string>local.sui.ranges</string>
 <key>CFBundleName</key><string>Sui</string>
+<key>CFBundleIconFile</key><string>Sui.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>NSHighResolutionCapable</key><true/>

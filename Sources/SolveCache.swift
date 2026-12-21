@@ -25,20 +25,16 @@ struct SolveQuality: Codable {
     let measuredAt: Int?
     let stoppedEarly: Bool
     let imported: Bool
-    var reusable: Bool { !imported && (!stoppedEarly || (exploitability.map { $0<=2 } ?? false)) }
+    var reusable: Bool {
+        !imported && (!stoppedEarly || (exploitability.map { $0 <= Double(PostflopInput.targetExploitability) } ?? false))
+    }
     static func read(output: URL, imported: Bool) -> SolveQuality {
-        let log=(try? String(contentsOf: output.appendingPathComponent("solver.log"),encoding: .utf8)) ?? ""
-        let lines=log.components(separatedBy: .newlines)
-        var iteration: Int?, measuredAt: Int?, accuracy: Double?, header: Int?
-        for line in lines {
-            if line.hasPrefix("SUI_ITERATION: ") { iteration=Int(line.dropFirst(15)) }
-            if line.hasPrefix("Iter: ") { header=Int(line.dropFirst(6)) }
-            if line.hasPrefix("Total exploitability "), let value=Double(line.split(separator: " ").dropFirst(2).first ?? ""),value.isFinite {
-                accuracy=value; measuredAt=header
-            }
-        }
-        return SolveQuality(iterations: iteration ?? header,exploitability: accuracy,measuredAt: measuredAt,
-                            stoppedEarly: FileManager.default.fileExists(atPath: output.appendingPathComponent("stop-request").path),imported: imported)
+        let log = (try? String(contentsOf: output.appendingPathComponent("solver.log"), encoding: .utf8)) ?? ""
+        let progress = SolverProgress(lines: log.components(separatedBy: .newlines))
+        return SolveQuality(iterations: progress.iteration, exploitability: progress.exploitability,
+                            measuredAt: progress.measuredAt,
+                            stoppedEarly: FileManager.default.fileExists(atPath: output.appendingPathComponent("stop-request").path),
+                            imported: imported)
     }
 }
 struct SavedSolveManifest: Codable {
@@ -79,11 +75,12 @@ final class SolveCache {
         let binary=home.appendingPathComponent("console_solver")
         // Cache hashing work for this process, but rehash a rebuilt/replaced engine.
         let resources=home.appendingPathComponent("resources/compairer")
-        var engineFiles=[binary]
-        engineFiles += try FileManager.default.contentsOfDirectory(at: resources,includingPropertiesForKeys: nil).filter { $0.pathExtension=="txt" }
+        let tables = try FileManager.default.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "txt" }
+        guard !tables.isEmpty else { throw Failure("Solver lookup data is missing") }
+        var engineFiles = [binary] + tables
         let runtime=home.appendingPathComponent("libomp.dylib")
         if FileManager.default.fileExists(atPath: runtime.path) { engineFiles.append(runtime) }
-        guard engineFiles.count>1 else { throw Failure("Solver lookup data is missing") }
         engineFiles.sort { $0.path<$1.path }
         let stamp=try engineFiles.map { file -> String in
             let attributes=try FileManager.default.attributesOfItem(atPath: file.path)
@@ -97,7 +94,7 @@ final class SolveCache {
             for file in engineFiles { files[file.lastPathComponent]=try Self.digest(file: file) }
             engine=Self.digest(try Self.encode(files)); engineDigests[stamp]=engine
         }
-        return try Self.identity(input: input,engine: engine,options: options ?? solverOptimizationOverride ?? ProcessInfo.processInfo.environment["SUI_SOLVER_OPTIMIZATIONS"] ?? "baseline")
+        return try Self.identity(input: input,engine: engine,options: options ?? input.solverOptions)
     }
     static func identity(input: PostflopInput, engine: String, options: String) throws -> SolveIdentity {
         _ = try cards(input.board.joined(separator: ","))
@@ -112,6 +109,7 @@ final class SolveCache {
         let board=Array(input.board.prefix(3)).sorted()+Array(input.board.dropFirst(3))
         var canonical=PostflopInput(board: board,pot: input.pot,stack: input.stack,
                                    ip: try normalized(input.ip),oop: try normalized(input.oop),seats: ["IP","OOP"])
+        canonical.nodeLocks = input.nodeLocks
         canonical.raiseLimit=input.raiseLimit
         canonical.betSizes=PostflopBetSize.allCases.filter { input.betSizes.contains($0) }
         return SolveIdentity(version: 1,engine: engine,options: options.trimmingCharacters(in: .whitespacesAndNewlines),request: canonical.script())
@@ -129,12 +127,13 @@ final class SolveCache {
     }
     func lineage(of entry: SavedSolve) throws -> [SavedSolve] {
         let index=Dictionary(try entries().map { ($0.id,$0) },uniquingKeysWith: { first,_ in first })
-        var result=[entry], seen=Set([entry.id]), current=entry
-        while let id=current.manifest.parentID, let parent=index[id], !seen.contains(id),
+        var result=[entry], current=entry
+        // Each parent must be from an earlier street, so traversal cannot cycle.
+        while let id=current.manifest.parentID, let parent=index[id],
               parent.manifest.input.board.count<current.manifest.input.board.count,
               Set(parent.manifest.input.board.prefix(3))==Set(entry.manifest.input.board.prefix(3)) {
             try validate(parent)
-            seen.insert(id); result.append(parent); current=parent
+            result.append(parent); current=parent
         }
         return result.reversed()
     }
@@ -150,8 +149,10 @@ final class SolveCache {
         return nil
     }
     func validate(_ entry: SavedSolve, requiring: Set<String> = ["strategy"]) throws {
-        guard requiring.union(["strategy","setup"]).isSubset(of: Set(entry.manifest.artifacts.map { $0.kind })) else { throw Failure("Saved solve lacks the requested data") }
-        for artifact in entry.manifest.artifacts where requiring.union(["strategy","setup"]).contains(artifact.kind) {
+        let required = requiring.union(["strategy", "setup"])
+        let artifacts = entry.manifest.artifacts.filter { required.contains($0.kind) }
+        guard required.isSubset(of: Set(artifacts.map(\.kind))) else { throw Failure("Saved solve lacks the requested data") }
+        for artifact in artifacts {
             guard artifact.version==1, Self.safeFilename(artifact.file) else { throw Failure("Unsupported saved artifact") }
             let file=entry.directory.appendingPathComponent(artifact.file)
             let values=try file.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
@@ -180,7 +181,13 @@ final class SolveCache {
             if fm.fileExists(atPath: source.path) {
                 let values=try source.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey])
                 guard values.isRegularFile==true,values.isSymbolicLink != true else { throw Failure("Unexpected linked solve artifact") }
-                try fm.copyItem(at: source,to: stage.appendingPathComponent(name))
+                // Same-volume APFS clones share the export's blocks until a
+                // write. Unlike hard links, later edits to an imported file
+                // cannot modify the archived strategy.
+                let target = stage.appendingPathComponent(name)
+                if clonefile(source.path, target.path, UInt32(CLONE_NOFOLLOW)) != 0 {
+                    try fm.copyItem(at: source, to: target)
+                }
             }
         }
         try Self.encode(input).write(to: stage.appendingPathComponent("setup.json"),options: .atomic)
@@ -245,6 +252,7 @@ struct HandStudy: Codable {
     var profiles: [String:PreflopRangeProfile]
     var preflopActions: [HandHistoryAction]
     var handoff: PostflopHandoff?
+    var startingRangeDrafts: [String: StartingRangePresetDraft]?
     var streets = [StudyStreet]()
     var history = [HandHistoryAction]()
     var currentSolveID: UUID?

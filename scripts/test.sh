@@ -18,7 +18,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 export COPYFILE_DISABLE=1 PYTHONDONTWRITEBYTECODE=1
 mkdir "$WORKSPACE/docs"
-cp docs/*.md "$WORKSPACE/docs/"
+cp docs/*.md docs/*.csv "$WORKSPACE/docs/"
 for path in Sources assets vendor scripts tests README.md THIRD_PARTY_NOTICES.md LICENSE; do
     if [ -e "$path" ]; then cp -R "$path" "$WORKSPACE/"; fi
 done
@@ -54,8 +54,10 @@ solver_home="$PWD/Sui.app/Contents/Resources/solver"
 if [ -z "$CHECK_MODE" ]; then
     python3 tests/smoke.py
     python3 tests/packaging.py
+    python3 tests/node-locking.py
     python3 tests/solver-root-reach.py
     python3 tests/solver-optimizations.py
+    python3 tests/solver-river-storage.py
     python3 tests/solver-preview.py
 
     for test in solver-budget suit-combos; do
@@ -73,7 +75,7 @@ if [ -z "$CHECK_MODE" ]; then
         compile_test "$test" desktop "$@"
         "./build/$test"
     done
-    for test in range-selection study-controller command-routing draft-exit range-browser; do
+    for test in range-selection node-lock-controller study-controller command-routing draft-exit solve-exit solve-storage range-browser; do
         compile_test "$test" desktop "$@"
         "./build/$test" "$solver_home"
     done

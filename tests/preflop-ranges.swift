@@ -8,6 +8,14 @@ import Foundation
         let temp=fm.temporaryDirectory.appendingPathComponent("sui-editable-ranges-"+UUID().uuidString)
         try fm.createDirectory(at: temp,withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: temp) }
+        let invalidLibrary = temp.appendingPathComponent("invalid-action")
+        try fm.createDirectory(at: invalidLibrary, withIntermediateDirectories: true)
+        try "AA".write(to: invalidLibrary.appendingPathComponent("UTG_CHECK.txt"), atomically: true, encoding: .utf8)
+        let invalidAction = try Preflop(root: invalidLibrary)
+        do { try invalidAction.advance("Check"); fatalError("Check facing the blind was accepted") }
+        catch let error as Failure { assert(error.description == "Cannot check facing a raise") }
+        assert(invalidAction.actor == "UTG" && invalidAction.history.isEmpty && invalidAction.pot == 1.5)
+
         let transaction=try Preflop(root: root)
         let stock=try transaction.currentChart()!
         assert(stock.actions == ["Raise to 2.5bb", "Fold"])

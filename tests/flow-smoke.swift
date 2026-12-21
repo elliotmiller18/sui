@@ -129,13 +129,13 @@ import Foundation
             let hand = try solvePostflop(input, home: home, output: output, timeout: 120)
             let rootLabels = hand.actions.map(hand.label)
             assert(hand.actions.count == 3 && hand.actions.contains("CHECK"))
-            for size in postflopSizes { assert(rootLabels.contains(where: { $0.hasPrefix("Bet \(size.label) ·") })) }
+            for size in defaultPostflopBetSizes { assert(rootLabels.contains(where: { $0.hasPrefix("Bet \(size.title) pot ·") })) }
             assert(!rootLabels.contains(where: { $0.hasPrefix("All-in") }))
             let bet = hand.actions.first { hand.label($0).hasPrefix("Bet 1/3 pot ·") }!
             try hand.advance(bet)
             let responseLabels = hand.actions.map(hand.label)
             assert(hand.actions.count == 4 && hand.actions.contains("CALL") && hand.actions.contains("FOLD"))
-            for size in postflopSizes { assert(responseLabels.contains(where: { $0.hasPrefix("Raise \(size.label) ·") })) }
+            for size in defaultPostflopBetSizes { assert(responseLabels.contains(where: { $0.hasPrefix("Raise \(size.title) pot ·") })) }
             let raise = hand.actions.first { hand.label($0).hasPrefix("Raise 1/3 pot ·") }!
             let beforeRaise = hand.pot
             let raiseAmount = Double(raise.split(separator: " ")[1])!

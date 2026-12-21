@@ -3,6 +3,7 @@
 //
 
 #include "runtime/PokerSolver.h"
+#include "tools/SuiOptions.h"
 
 PokerSolver::PokerSolver() {
 
@@ -12,7 +13,8 @@ PokerSolver::PokerSolver(string ranks, string suits, string compairer_file,int c
     vector<string> ranks_vector = string_split(ranks,',');
     vector<string> suits_vector = string_split(suits,',');
     this->deck = Deck(ranks_vector,suits_vector);
-    this->compairer = make_shared<Dic5Compairer>(compairer_file,compairer_file_lines);
+    dictionaryFile = compairer_file;
+    dictionaryLines = compairer_file_lines;
 }
 
 void PokerSolver::load_game_tree(string game_tree_file) {
@@ -29,7 +31,7 @@ void PokerSolver::build_game_tree(
         float big_blind,
         float stack,
         GameTreeBuildingSettings buildingSettings,
-        float allin_threshold
+        float allin_threshold, bool currentStreetOnly
 ){
 
     shared_ptr<GameTree> game_tree = make_shared<GameTree>(
@@ -42,7 +44,7 @@ void PokerSolver::build_game_tree(
             big_blind,
             stack,
             buildingSettings,
-            allin_threshold
+            allin_threshold, currentStreetOnly
     );
     this->game_tree = game_tree;
 }
@@ -70,8 +72,14 @@ void PokerSolver::train(string p1_range, string p2_range, string boards, string 
              << "would produce corrupted results." << endl;
         use_isomorphism = false;
     }
+    if (!nodeLocks.empty()) use_isomorphism = false;
     this->last_run_used_isomorphism = use_isomorphism;
 
+    if (!compairer) {
+        const auto started = sui::now();
+        compairer = make_shared<Dic5Compairer>(dictionaryFile, dictionaryLines);
+        sui::phase("dictionary", started);
+    }
     string logfile_name = log_file;
     this->solver = make_shared<PCfrSolver>(
             game_tree
@@ -91,6 +99,7 @@ void PokerSolver::train(string p1_range, string p2_range, string boards, string 
             , use_isomorphism
             , threads
     );
+    static_pointer_cast<PCfrSolver>(solver)->installLocks(nodeLocks);
     this->solver->train();
 }
 

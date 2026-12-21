@@ -8,6 +8,7 @@
 #include <cstdlib>
 #if !defined(_WIN32)
 #include <cerrno>
+#include <csignal>
 #include <thread>
 #include <unistd.h>
 #endif
@@ -23,6 +24,10 @@ static void watchSuiParent() {
   long parent=value ? std::strtol(value,&end,10) : 0;
   if(parent<=1 || !end || *end || getppid()!=parent)
     throw std::runtime_error("GUI parent exited before solver startup");
+  // Written for Sui by us: the preview reader and lifetime writer can
+  // disappear together. Let the lifetime watcher log and exit on EOF
+  // even if an in-flight preview write encounters the closed pipe first.
+  if (std::getenv("SUI_SOLVER_PREVIEW_STDOUT")) std::signal(SIGPIPE, SIG_IGN);
   std::cout << "SUI_PARENT_GUARD: " << getpid() << " parent " << parent << std::endl;
   std::thread([] {
     char byte;
@@ -49,10 +54,11 @@ int main(int argc, const char **argv) {
       if (string(argv[i]) == "--help") {
         cout << "console_solver -i INPUT -r RESOURCES [-m holdem|shortdeck]\n"
              << "  --optimizations baseline|safe|memory|all|FLAG[,no-FLAG]...\n"
+             << "  safe,compact-river rounds future river averages in RAM\n"
              << "  --checkpoint FILE [--checkpoint-every N] --resume FILE\n"
-             << "  --state-dir DIR (for the explicit mapped experiment)\n"
+             << "  --plan-storage 1 (estimate first solve without training)\n"
              << "  --validate-evaluator holdem|shortdeck\n"
-             << "Omit --optimizations for baseline. See "
+             << "Omit --optimizations for safe. See "
                 "docs/solver-optimization-experiments.md.\n";
         return 0;
       }
@@ -67,7 +73,7 @@ int main(int argc, const char **argv) {
     parser.addArgument("--checkpoint", 1, true);
     parser.addArgument("--checkpoint-every", 1, true);
     parser.addArgument("--resume", 1, true);
-    parser.addArgument("--state-dir", 1, true);
+    parser.addArgument("--plan-storage", 1, true);
     parser.parse(argc, argv);
     auto optimizations = parser.retrieve<string>("optimizations");
     if (optimizations.empty()) {
@@ -85,8 +91,10 @@ int main(int argc, const char **argv) {
     if (sui::checkpointEvery && !sui::checkpointPath.size())
       throw runtime_error("--checkpoint-every requires --checkpoint");
     sui::resumePath = parser.retrieve<string>("resume");
-    sui::stateDirectory = parser.retrieve<string>("state-dir");
-    sui::configure(optimizations.empty() ? "baseline" : optimizations);
+    const auto plan = parser.retrieve<string>("plan-storage");
+    if (!plan.empty() && plan != "1") throw runtime_error("Expected --plan-storage 1");
+    sui::planOnly = plan == "1";
+    sui::configure(optimizations.empty() ? "safe" : optimizations);
     cout << "SUI_OPTIMIZATIONS: " << sui::configuration() << endl;
 
     string input_file = parser.retrieve<string>("input_file");
@@ -120,6 +128,8 @@ int main(int argc, const char **argv) {
       CommandLineTool clt = CommandLineTool(mode, resource_dir);
       clt.execFromFile(input_file);
     }
+    return 0;
+  } catch (const sui::PlanComplete &) {
     return 0;
   } catch (const std::exception &error) {
     cerr << "Solver error: " << error.what() << endl;

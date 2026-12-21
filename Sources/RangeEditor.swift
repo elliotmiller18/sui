@@ -1,5 +1,19 @@
 import AppKit
 
+func chooseSavedRangeTarget(_ name: String) -> Bool? {
+    let alert = NSAlert()
+    alert.messageText = "Edit saved range?"
+    alert.informativeText = name
+    alert.addButton(withTitle: "Edit range")
+    alert.addButton(withTitle: "Save a copy")
+    alert.addButton(withTitle: "Cancel")
+    switch alert.runModal() {
+    case .alertFirstButtonReturn: return true
+    case .alertSecondButtonReturn: return false
+    default: return nil
+    }
+}
+
 enum DraftExitChoice {
     case save, discard, cancel
     static func ask(_ title: String) -> DraftExitChoice {
@@ -165,10 +179,13 @@ final class RangeMixEditor: RangeOverlay, NSTextFieldDelegate {
     private let apply=NSButton(title: "Apply",target: nil,action: nil)
     private let onApply: ([Double]) throws -> Void
     private let originalMix: [Double]
-    override var hasUnsavedChanges: Bool { mix != originalMix }
-    init(hand: String, selection: Set<String>? = nil, mix: [Double], options: [(category: Int, label: String, enabled: Bool)], onApply: @escaping ([Double]) throws -> Void) {
+    private let nodeLock: Bool
+    override var hasUnsavedChanges: Bool { !nodeLock && mix != originalMix }
+    init(hand: String, selection: Set<String>? = nil, nodeLock: Bool = false, applyTitle: String? = nil, mix: [Double], options: [(category: Int, label: String, enabled: Bool)], onApply: @escaping ([Double]) throws -> Void) {
+        self.nodeLock = nodeLock
         self.onApply=onApply; self.originalMix = mix.map { (Double(String(format: "%.8g", $0 * 100)) ?? 0) / 100 }
-        super.init(title: hand)
+        super.init(title: hand, width: nodeLock ? 520 : 460)
+        if nodeLock { apply.title = applyTitle ?? "Lock and re-solve" }
         let titleHeight = heading.intrinsicContentSize.height + panel.spacing
         let title = RangeSelectionTitle(selection: selection ?? [hand], height: titleHeight)
         panel.removeArrangedSubview(heading); heading.removeFromSuperview()
@@ -181,7 +198,7 @@ final class RangeMixEditor: RangeOverlay, NSTextFieldDelegate {
             let i=option.category
             categories.append(i)
             let dot=NSTextField(labelWithString: "●"); dot.textColor=color(option.label)
-            let title=NSTextField(labelWithString: option.label); title.widthAnchor.constraint(equalToConstant: 54).isActive=true
+            let title=NSTextField(labelWithString: option.label); title.widthAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive=true
             let field=NSTextField(string: String(format: "%.8g",mix[i]*100))
             field.widthAnchor.constraint(equalToConstant: 65).isActive=true
             field.alignment = .right; field.isEnabled=option.enabled; field.delegate=self
@@ -207,7 +224,7 @@ final class RangeMixEditor: RangeOverlay, NSTextFieldDelegate {
     private var mix: [Double]? {
         let numbers=fields.map { Double($0.stringValue) }
         guard numbers.allSatisfy({ $0 != nil && $0!.isFinite && $0!>=0 && $0!<=100 }) else { return nil }
-        var result=[Double](repeating: 0,count: 4)
+        var result=[Double](repeating: 0,count: originalMix.count)
         for (category,number) in zip(categories,numbers) { result[category]=number!/100 }
         return result
     }
@@ -225,7 +242,7 @@ final class RangeMixEditor: RangeOverlay, NSTextFieldDelegate {
     override func saveDraftForExit(completion: @escaping (Bool) -> Void) {
         do {
             guard let mix = mix else { throw Failure("Enter valid percentages") }
-            try PreflopRangeProfile.validateMix(mix)
+            guard abs(mix.reduce(0,+)-1) < 0.000001 else { throw Failure("Action percentages must total 100%") }
             try onApply(mix); dismissWithoutPrompt(); completion(true)
         } catch { message.stringValue = String(describing: error); message.textColor = .systemOrange; completion(false) }
     }
@@ -258,5 +275,160 @@ final class RangeNameEditor: RangeOverlay {
     @objc private func commit() {
         do { try onSave(name.stringValue); saved = true; dismissWithoutPrompt() }
         catch { message.stringValue=String(describing: error); message.textColor = .systemOrange }
+    }
+}
+
+// A street tree is available before a solver has computed any frequencies.
+final class NodeLockSetupEditor: RangeOverlay {
+    private let control = SolverControl()
+    private let grid = Grid()
+    private let decisionLabel = NSTextField(wrappingLabelWithString: "")
+    private let continuation = NSPopUpButton()
+    private let back = NSButton(title: "Back", target: nil, action: nil)
+    private let lock = NSButton(title: "Lock hand…", target: nil, action: nil)
+    private let unlock = NSButton(title: "Unlock", target: nil, action: nil)
+    private let solve = NSButton(title: "Solve with locks", target: nil, action: nil)
+    private let spinner = NSProgressIndicator()
+    private let workspace = NSStackView()
+    private let combos: [[String: [String]]]
+    private let seats: [String]
+    private let onSolve: ([NodeLock]) throws -> Void
+    private var decisions = [StreetDecision]()
+    private var path = [String]()
+    private var locks: [NodeLock]
+
+    init(input: PostflopInput, home: URL, locks: [NodeLock], onSolve: @escaping ([NodeLock]) throws -> Void) throws {
+        self.locks = locks
+        self.onSolve = onSolve
+        seats = [input.ipSeat, input.oopSeat]
+        combos = try [input.ip, input.oop].map { range in
+            let exact = try expandRange(range, board: input.board)
+            return try Dictionary(grouping: exact.keys.sorted(), by: comboHand)
+        }
+        let board = input.board.map(cardDisplay).joined(separator: " ")
+        super.init(title: "Node locks · " + board, width: 500)
+        spinner.style = .spinning; spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        panel.addArrangedSubview(spinner)
+        spinner.startAnimation(nil)
+
+        continuation.target = self; continuation.action = #selector(goForward)
+        continuation.setAccessibilityLabel("Next decision")
+        back.target = self; back.action = #selector(goBack)
+        lock.target = self; lock.action = #selector(editLock)
+        unlock.target = self; unlock.action = #selector(removeLock)
+        let navigation = NSStackView(views: [back, continuation]); navigation.spacing = 8
+        let tools = NSStackView(views: [lock, unlock]); tools.spacing = 8
+        workspace.orientation = .vertical; workspace.alignment = .leading; workspace.spacing = 8
+        for view in [decisionLabel, navigation, grid, tools] { workspace.addArrangedSubview(view) }
+        decisionLabel.maximumNumberOfLines = 2
+        decisionLabel.widthAnchor.constraint(equalToConstant: 452).isActive = true
+        grid.widthAnchor.constraint(equalToConstant: 390).isActive = true
+        grid.heightAnchor.constraint(equalTo: grid.widthAnchor).isActive = true
+        grid.onSelect = { [weak self] _ in self?.refreshLockButtons() }
+        panel.addArrangedSubview(workspace)
+        workspace.isHidden = true
+        solve.isEnabled = false
+        solve.target = self; solve.action = #selector(submit)
+        _ = buttons(apply: solve)
+
+        let control = self.control
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try describeStreet(input, home: home, control: control) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.superview != nil else { return }
+                self.spinner.stopAnimation(nil)
+                self.spinner.isHidden = true
+                switch result {
+                case .success(let root):
+                    self.decisions = [root]
+                    self.workspace.isHidden = false
+                    self.refreshNode()
+                case .failure(let error):
+                    self.message.stringValue = String(describing: error)
+                }
+            }
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func dismissWithoutPrompt() {
+        control.cancel()
+        super.dismissWithoutPrompt()
+    }
+
+    private func label(_ action: String) -> String {
+        let parts = action.split(separator: " ")
+        if parts.count == 2, let size = Double(parts[1]) {
+            return "\(parts[0].capitalized) \(String(format: "%.4g", size)) BB"
+        }
+        return action.capitalized
+    }
+    private var selectedLock: NodeLock? { locks.first { $0.path == path && $0.hand == grid.selected } }
+
+    private func refreshLockButtons() {
+        guard let node = decisions.last else { return }
+        lock.isEnabled = combos[node.player][grid.selected] != nil
+        lock.title = selectedLock == nil ? "Lock hand…" : "Edit lock…"
+        unlock.isHidden = selectedLock == nil
+    }
+    private func refreshNode() {
+        guard let node = decisions.last else { return }
+        decisionLabel.stringValue = (path.map(label) + [seats[node.player] + " to act"]).joined(separator: " → ")
+        back.isEnabled = !path.isEmpty
+        continuation.removeAllItems()
+        continuation.addItem(withTitle: "Next decision…")
+        for (index, action) in node.actions.enumerated() where node.children[action] != nil {
+            continuation.addItem(withTitle: label(action))
+            continuation.lastItem?.tag = index
+        }
+        continuation.isEnabled = continuation.numberOfItems > 1
+        let locked = Dictionary(uniqueKeysWithValues: locks.filter { $0.path == path }.map { ($0.hand, $0.mix + [0]) })
+        let unlocked = Array(repeating: 0.0, count: node.actions.count) + [1]
+        if combos[node.player][grid.selected] == nil,
+           let first = hands.first(where: { combos[node.player][$0] != nil }) {
+            grid.selected = first
+        }
+        let frequencies = combos[node.player].mapValues { _ in unlocked }.merging(locked) { _, mix in mix }
+        grid.chart = Chart(source: "", spot: Spot(id: "", position: seats[node.player], actions: []),
+                           note: "", actions: node.actions.map(label) + ["Unlocked"], frequencies: frequencies)
+        refreshLockButtons()
+        solve.isEnabled = !locks.isEmpty
+        message.stringValue = locks.isEmpty ? "" : "\(locks.count) \(locks.count == 1 ? "lock" : "locks")"
+    }
+    @objc private func goForward() {
+        guard let node = decisions.last, continuation.indexOfSelectedItem > 0, let index = continuation.selectedItem?.tag else { return }
+        let action = node.actions[index]
+        guard let next = node.children[action] else { return }
+        path.append(action); decisions.append(next)
+        refreshNode()
+    }
+    @objc private func goBack() {
+        guard !path.isEmpty else { return }
+        path.removeLast(); decisions.removeLast()
+        refreshNode()
+    }
+    @objc private func editLock() {
+        guard let content = superview, let node = decisions.last,
+              let exact = combos[node.player][grid.selected] else { return }
+        let selected = grid.selected
+        let path = self.path
+        let options = node.actions.enumerated().map { ($0.offset, label($0.element), true) }
+        let mix = selectedLock?.mix ?? Array(repeating: 1 / Double(options.count), count: options.count)
+        RangeMixEditor(hand: selected, nodeLock: true, applyTitle: "Lock", mix: mix, options: options) { [weak self] mix in
+            guard let self = self else { return }
+            self.locks.removeAll { $0.path == path && $0.hand == selected }
+            self.locks.append(NodeLock(path: path, hand: selected, actions: node.actions, combos: exact, mix: mix))
+            self.refreshNode()
+        }.present(in: content)
+    }
+    @objc private func removeLock() {
+        locks.removeAll { $0.path == path && $0.hand == grid.selected }
+        refreshNode()
+    }
+    @objc private func submit() {
+        guard !locks.isEmpty else { return }
+        do { try onSolve(locks); dismissWithoutPrompt() }
+        catch { message.stringValue = String(describing: error) }
     }
 }

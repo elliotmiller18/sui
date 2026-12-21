@@ -71,10 +71,11 @@ if len(sys.argv)>1:
         try:
             deadline=time.monotonic()+30
             log=work/'run/solver.log'
-            while not (work/'run/preview.json').exists():
+            while not log.exists() or 'SUI_ITERATION: ' not in log.read_text():
                 assert parent.poll() is None, log.read_text() if log.exists() else 'no log'
                 assert time.monotonic()<deadline
                 time.sleep(.01)
+            assert not (work/'run/preview.json').exists()
             marker=next(line for line in log.read_text().splitlines() if line.startswith('SUI_PARENT_GUARD: '))
             child=int(marker.split()[1]); assert alive(child)
             parent.kill();parent.wait(timeout=5)

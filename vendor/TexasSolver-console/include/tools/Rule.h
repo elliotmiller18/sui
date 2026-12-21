@@ -5,7 +5,7 @@
 #ifndef BINDSOLVER_RULE_H
 #define BINDSOLVER_RULE_H
 
-#include "Deck.h"
+#include <vector>
 #include "StreetSetting.h"
 #include "GameTreeBuildingSettings.h"
 
@@ -13,7 +13,6 @@ using namespace std;
 
 class Rule{
 public:
-    Deck& deck;
     float oop_commit;
     float ip_commit;
     int current_round; // 0-preflop 1-flop 2-turn 3-river
@@ -26,7 +25,6 @@ public:
     float allin_threshold;
     float initial_effective_stack;
     Rule(
-            Deck deck,
             float oop_commit,
             float ip_commit,
             int current_round,

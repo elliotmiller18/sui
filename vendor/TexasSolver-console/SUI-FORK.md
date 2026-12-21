@@ -68,7 +68,7 @@ as 1; this translation preserves the UI's bet → raise → reraise semantics.
 The underlying console's raw 0–4 setting remains available to low-level inputs.
 
 2026-11 performance experiments add an opt-in `--optimizations` switch (or
-`SUI_SOLVER_OPTIMIZATIONS`). No switch selects the legacy behavior. Individual
+`SUI_SOLVER_OPTIMIZATIONS`). The current default is `safe`. Select `baseline` for the legacy storage and evaluator. Individual
 flags preserve separate A/B paths for fixed stack accumulators, scalar payoff
 access, cached masks, typed dispatch, discount coefficients, traversal scratch,
 streamed opponent utility sums, dense evaluator lookup, indexed immutable rank
@@ -77,7 +77,7 @@ canonical suit-state compaction, borrowed state access and weak parents.
 
 `safe` selects exact representation/traversal experiments; `memory` adds bfloat16
 cumulative-strategy storage; `all` additionally rounds regrets and changes check
-scheduling. `mapped`, `recompute-cache` and phase logging are separate experiments.
+scheduling. `compact-river`, `recompute-cache` and phase logging are separate experiments.
 Packed checkpoint/resume uses a versioned manifest, array checksums and atomic
 file publication after complete iterations. These features are not a hard
 resident-memory cap or a new sampling algorithm. Precision experiments are not
@@ -85,10 +85,16 @@ claimed to produce identical strategies. Details, validation and measured
 tradeoffs are documented in the [optimization guide](../../docs/solver-optimization-experiments.md).
 The [comparison harness](../../scripts/profile-solver.py) runs reproducible benchmarks.
 
-The GUI optionally sets `SUI_SOLVER_PREVIEW_PATH`. After each complete two-player
-iteration, the engine atomically replaces that file with only the root decision's
-average strategy and iteration number. It does not export future subtrees or
-change training state. Ordinary CLI solves do not request preview output.
+The GUI sets `SUI_SOLVER_PREVIEW_STDOUT=1`. After each complete two-player
+iteration, the engine sends a single `SUI_PREVIEW: ` line with the root strategy
+and iteration number over the output pipe. Console tools can still request
+an atomically replaced file with `SUI_SOLVER_PREVIEW_PATH`. Streaming takes
+precedence. Ordinary CLI solves do not request preview output.
+
+Single-street exports stop at each chance marker before enumerating future
+cards. Explicit deeper console exports still traverse requested streets.
+The chance node records the number of deals before removing an empty
+dealcards map so it never reads an erased JSON value.
 
 `SUI_SOLVER_STOP_PATH` requests a cooperative stop when that marker file appears.
 The engine finishes both player traversals for the current iteration, checks final
@@ -108,3 +114,34 @@ and remaining algorithmic costs.
 
 The [function profile](multiway/function-profile.md) covers single-pass loading of
 five-card ranks and borrowing tree nodes during CFR traversal.
+
+## Node locking
+
+The console accepts `set_node_locks` followed by a JSON array before `start_solve`.
+Each entry identifies a current-street decision by raw action path, lists its
+ordered actions and exact combos, and supplies their fixed probability vector.
+Training, constrained best response, policy EVs, previews and strategy exports
+use the fixed probabilities. Locked solves disable suit isomorphism and include
+their constraints in checkpoint identity.
+
+`describe_street FILE` writes the current-street betting tree with ordered
+actions and acting players. It uses the same tree builder as a full solve and
+stops at chance nodes. The hand evaluator loads on training, so describing a
+street requires neither lookup data nor training state.
+
+## Full-precision training and profiling
+
+The packed engine now specializes common action counts, fuses unlocked
+player updates, and processes groups of four hands on Apple Silicon.
+Compact rank records include both blocker IDs. Fold correction indices
+are built once. Best response propagates only opponent reach. Workers
+share outer card branches and aggregate in deck order. These changes keep
+the checkpoint representation and training schedule. The default uses
+`safe`, including the bounded text dictionary reader. See the
+[profile and test results](../../docs/solver-performance.md).
+
+December 19 adds `--optimizations safe,compact-river` and `--plan-storage 1`.
+The engine keeps trainables in RAM. Future river averages optionally use
+byte cumulative probabilities, reconstructed on evaluation. The manifest
+records this representation for checkpoint compatibility. See
+[river storage](../../docs/solver-river-storage.md) for measurements.

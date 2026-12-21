@@ -67,15 +67,14 @@ import AppKit
         assert((try! hj.editableMix(for: "K8o")) == [0,0,1,0])
         assert(reuseStore.ranges == savedLibrary)
         assert(try! PreflopRangeStore(directory: temp.appendingPathComponent("reuse")).ranges == savedLibrary)
-        // Actual edits still require resolution; reverting to the loaded mix is clean.
+        // Applying edits keeps the range in play and makes it available for a later save.
         try hj.beginRangeEdit()
         try hj.setMix([1,0,0,0], for: "K8o")
-        desktop.chooseDraftExit = { _ in .cancel }
         desktop.commands.execute(.rangeUse)
-        assert(hj.isEditingRange && hj.hasUnsavedRangeChanges)
-        try hj.setMix([0,0,1,0], for: "K8o")
-        desktop.chooseDraftExit = { _ in fatalError("Reverted imported preset prompted") }
-        desktop.commands.execute(.rangeUse)
+        assert(!hj.isEditingRange && hj.unsavedRangeSeats == ["HJ"])
+        assert((try! hj.editableMix(for: "K8o")) == [1,0,0,0])
+        try desktop.applyLoadedRange(loadedMixes, name: loose.name, source: loose, key: "")
+        assert(hj.unsavedRangeSeats.isEmpty)
         // Resolve overwrite versus copy only when explicitly saving, and preserve
         // the loaded draft if that choice or the later name dialog is cancelled.
         try hj.beginRangeEdit()
@@ -140,16 +139,16 @@ import AppKit
         failed.dismiss(); assert(completions == [false])
         desktop.rangeStore = store; desktop.discardRangeChanges()
 
-        // Reset, rake, mode and table cancellation preserve the current hand/configuration.
+        // Rewind, rake, mode and table cancellation preserve the current hand/configuration.
         try desktop.preflop!.beginRangeEdit(); try desktop.preflop!.setMix([1,0,0,0], for: "KK")
         desktop.chooseDraftExit = { _ in .cancel }
-        desktop.commands.execute(.handReset)
+        desktop.commands.execute(.historyPreflop)
         assert(desktop.preflop!.isEditingRange)
         desktop.rakePicker.selectedSegment = 2; desktop.changeRake()
         assert(desktop.rakePicker.selectedSegment == 0 && desktop.preflop!.stakes == "NL50")
         desktop.mode.selectItem(at: 1); desktop.changeMode()
         assert(desktop.mode.indexOfSelectedItem == 0 && desktop.preflop!.isEditingRange)
-        desktop.tableSize.selectItem(withTag: 9); desktop.resetHand()
+        desktop.tableSize.selectItem(withTag: 9); desktop.changeTableSize()
         assert(desktop.tableSize.selectedItem!.tag == 6)
         desktop.commands.execute(.solveLoad)
         assert(desktop.window.contentView!.subviews.compactMap { $0 as? RangeOverlay }.isEmpty)

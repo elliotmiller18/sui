@@ -56,8 +56,7 @@ import Foundation
         var frame = node
         frame.removeValue(forKey: "childrens")
         frame["iteration"] = 1
-        try JSONSerialization.data(withJSONObject: frame).write(to: output.appendingPathComponent("preview.json"))
-        let preview = try Postflop(input: input, output: output, preview: true).currentChart()!
+        let preview = try Postflop(input: input, output: output, preview: JSONSerialization.data(withJSONObject: frame)).currentChart()!
         assert(preview.actions == first.actions && preview.frequencies == first.frequencies)
         assert(preview.comboFrequencies == first.comboFrequencies)
 
@@ -73,12 +72,27 @@ import Foundation
         let nextChart = try next.currentChart()!
         assert(nextChart.combinations(for: "AKo").first { $0.key == "AdKs" }!.status == .outsideRange)
         assert(nextChart.combinations(for: "AKo").first { $0.key == "AsKd" }!.frequencies == [1, 0])
+        var malformed = node
+        var child = (node["childrens"] as! [String: [String: Any]])["CHECK"]!
+        child["player"] = 2
+        child["actions"] = ["BET 2.000000"]
+        child["strategy"] = ["actions": ["BET 2.000000"], "strategy": ["JhTh": [1.0]]] as [String: Any]
+        malformed["childrens"] = ["CHECK": child]
+        try JSONSerialization.data(withJSONObject: malformed).write(to: output.appendingPathComponent("result.json"))
+        let imported = try Postflop(input: input, output: output)
+        try imported.advance("CHECK")
+        let invalidHistory = imported.actionHistory
+        do { try imported.advance("BET 2.000000"); fatalError("Invalid solver seat accepted") }
+        catch let error as Failure { assert(error.description == "Action is unavailable") }
+        assert(imported.actionHistory == invalidHistory)
+
         let history = StreetSolveHistory()
         let flopDirectory = output.appendingPathComponent("cached-flop")
         let turnDirectory = output.appendingPathComponent("cached-turn")
         let alternateDirectory = output.appendingPathComponent("alternate-turn")
+        let repeatedDirectory = output.appendingPathComponent("repeated-turn")
         let importedDirectory = output.appendingPathComponent("imported-river")
-        for directory in [flopDirectory, turnDirectory, alternateDirectory, importedDirectory] {
+        for directory in [flopDirectory, turnDirectory, alternateDirectory, repeatedDirectory, importedDirectory] {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             try Data("{}".utf8).write(to: directory.appendingPathComponent("result.json"))
         }
@@ -88,19 +102,21 @@ import Foundation
         assert(history.entries[4]?.output == turnDirectory)
         var alternate = nextInput; alternate.betSizes = [.quarter]
         history.remember(alternate, output: alternateDirectory, owned: true)
-        assert(history.matching(nextInput)?.output == turnDirectory)
+        history.remember(nextInput, output: repeatedDirectory, owned: true)
+        assert(history.entries[4]?.output == repeatedDirectory)
         assert(fm.fileExists(atPath: turnDirectory.path))
         var budgetOnly = input; budgetOnly.storageBudgetGiB += 1
-        assert(history.matching(budgetOnly)?.output == flopDirectory)
+        history.discardDifferentFlop(budgetOnly)
+        assert(history.entries[3]?.output == flopDirectory)
         let riverInput = PostflopInput(board: nextInput.board + ["3c"], pot: nextInput.pot, stack: nextInput.stack, ip: nextInput.ip, oop: nextInput.oop, seats: [nextInput.ipSeat, nextInput.oopSeat])
         history.remember(riverInput, output: importedDirectory, owned: false)
         history.discardDifferentFlop(input)
         assert(fm.fileExists(atPath: flopDirectory.path) && history.entries.count == 3)
         let differentFlop = try PostflopInput(board: "As,8d,7h", pot: "6.5", stack: "20.5", ip: "AKs,AKo", oop: "JTs")
         history.discardDifferentFlop(differentFlop)
-        assert(history.entries.isEmpty && history.matching(nextInput) == nil)
+        assert(history.entries.isEmpty)
         assert(!fm.fileExists(atPath: flopDirectory.path) && !fm.fileExists(atPath: turnDirectory.path) && !fm.fileExists(atPath: alternateDirectory.path))
-        assert(fm.fileExists(atPath: importedDirectory.path))
+        assert(!fm.fileExists(atPath: repeatedDirectory.path) && fm.fileExists(atPath: importedDirectory.path))
         assert(rangeBorderSegments(for: ["AA"]).count==4)
         assert(rangeBorderSegments(for: ["AA","AKs"]).count==6)
         let square=rangeBorderSegments(for: ["AA","AKs","AKo","KK"])

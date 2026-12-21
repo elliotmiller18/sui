@@ -45,12 +45,16 @@ final class CardPicker: NSObject {
     private let alert = NSAlert()
     private let minimum: Int
     private let maximum: Int
-    private var selected: [String]
+    private(set) var selected: [String]
+    private let isLegalFlop: ([String]) -> Bool
+    let diceButton = NSButton()
     private var buttons = [CardButton]()
     private let selectionLabel = NSTextField(labelWithString: "")
     private let deck: [String]
 
-    init(title: String, selected: [String], used: [String], allowed: Set<String>? = nil, minimum: Int, maximum: Int) {
+    init(title: String, selected: [String], used: [String], allowed: Set<String>? = nil, minimum: Int, maximum: Int,
+         isLegalFlop: @escaping ([String]) -> Bool = { _ in true }) {
+        self.isLegalFlop = isLegalFlop
         self.minimum = minimum; self.maximum = maximum; self.selected = selected
         let rows: [(String, String)] = [
             ("s", "♠"), ("h", "♥"),
@@ -75,10 +79,45 @@ final class CardPicker: NSObject {
                 buttons.append(button); content.addSubview(button)
             }
         }
-        selectionLabel.frame = NSRect(x: 0, y: 4, width: 560, height: 28)
+        let rollLabel = minimum == 3 ? "Roll flop" : (used.count == 3 ? "Roll turn" : "Roll river")
+        diceButton.target = self
+        diceButton.action = #selector(rollCards)
+        diceButton.bezelStyle = .rounded
+        if let die = NSImage(systemSymbolName: "die.face.5", accessibilityDescription: rollLabel) {
+            diceButton.image = die.withSymbolConfiguration(.init(pointSize: 17, weight: .medium)) ?? die
+            diceButton.imagePosition = .imageOnly
+            diceButton.title = ""
+        } else { diceButton.title = "⚄" }
+        diceButton.toolTip = rollLabel
+        diceButton.setAccessibilityLabel(rollLabel)
+        diceButton.frame = NSRect(x: 0, y: 2, width: 46, height: 32)
+        diceButton.isEnabled = buttons.filter(\.isEnabled).count >= minimum
+        content.addSubview(diceButton)
+        selectionLabel.frame = NSRect(x: 52, y: 8, width: 456, height: 20)
         selectionLabel.alignment = .center; selectionLabel.font = .systemFont(ofSize: 14, weight: .medium)
         content.addSubview(selectionLabel); alert.accessoryView = content
         refresh()
+    }
+    @objc private func rollCards() {
+        let available = buttons.filter(\.isEnabled).map { deck[$0.tag] }
+        guard available.count >= minimum else { return }
+        if minimum == 1 {
+            let choices = available.filter { $0 != selected.first }
+            selected = [choices.randomElement() ?? available[0]]
+            refresh()
+            return
+        }
+        // Sample without replacement. Even one compatible pair of exact
+        // hands leaves 48 of 52 cards available for a flop.
+        let old = Set(selected.prefix(3))
+        for _ in 0..<64 {
+            let flop = Array(available.shuffled().prefix(3))
+            guard (available.count == 3 || Set(flop) != old), isLegalFlop(flop) else { continue }
+            selected = flop
+            refresh()
+            return
+        }
+        selectionLabel.stringValue = "No compatible flop found"
     }
     @objc private func selectCard(_ sender: NSButton) {
         let card = deck[sender.tag]

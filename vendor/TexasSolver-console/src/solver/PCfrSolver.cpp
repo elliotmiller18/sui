@@ -1,3 +1,4 @@
+#include "solver/ChanceWork.h"
 #include "tools/SuiOptions.h"
 //
 // Created by Xuefeng Huang on 2020/1/31.
@@ -68,6 +69,9 @@ PCfrSolver::PCfrSolver(shared_ptr<GameTree> tree, vector<PrivateCards> range1, v
     }
     if(sui::options.slab)for(int p=0;p<2;++p)for(int gap=0;gap<=3-starting_round;++gap)dealLayouts[p][gap]=make_shared<DealLayout>(ranges[p],deck.getCards(),initial_board_long,gap,sui::options.blocked,(sui::options.canonicalSlabs&&use_isomorphism)?color_iso_offset:nullptr);
     const size_t undealt_cards = this->deck.getCards().size() - initial_board.size();
+    if (sui::compactRiver && warmup >= 0)
+        throw runtime_error("compact-river requires warmup disabled");
+    size_t riverSavings = 0;
     json layoutStatistics=json::array();
     std::function<double(shared_ptr<GameTreeNode>)> storage = [&](shared_ptr<GameTreeNode> node) -> double {
         if(node->getType() == GameTreeNode::ACTION){
@@ -83,7 +87,14 @@ PCfrSolver::PCfrSolver(shared_ptr<GameTree> tree, vector<PrivateCards> range1, v
             if(sui::options.slab){
                 auto& layout=*dealLayouts[action->getPlayer()][gap];
                 const size_t floatBytes=(sui::options.halfAverage?2:4)+(sui::options.halfRegret?2:4);
-                bytes=layout.totalHands*action->getActions().size()*floatBytes+layout.rows*(sizeof(PackedTrainable)+1)+sizeof(PackedStore);
+                const size_t actions = action->getActions().size();
+                bytes = layout.totalHands * actions * floatBytes +
+                        layout.rows * (sizeof(PackedTrainable) + 1) + sizeof(PackedStore);
+                if (sui::compactRiver && gap > 0 && node->getRound() == GameTreeNode::RIVER) {
+                    const size_t saved = layout.totalHands * (4 * actions - (actions - 1));
+                    riverSavings += saved;
+                    bytes -= saved;
+                }
             }
 
             if(sui::options.phases)layoutStatistics.push_back({{"street_gap",gap},{"player",action->getPlayer()},{"hands",hand_count},{"actions",action->getActions().size()},{"public_states",sui::options.slab?double(dealLayouts[action->getPlayer()][gap]->rows):boards},{"state_bytes",bytes}});
@@ -94,11 +105,17 @@ PCfrSolver::PCfrSolver(shared_ptr<GameTree> tree, vector<PrivateCards> range1, v
             return storage((sui::options.dispatch ? std::static_pointer_cast<ChanceNode>(node) : std::dynamic_pointer_cast<ChanceNode>(node))->getChildren());
         return 0;
     };
-    const double estimate_mb = storage(this->tree->getRoot()) / (1024 * 1024);
+    const size_t totalBytes = storage(this->tree->getRoot());
+    const char* limit = std::getenv("SUI_SOLVER_MEMORY_LIMIT_MB");
+    if (riverSavings)
+        cout << "SUI_RIVER_SAVED_BYTES: " << riverSavings << endl;
+    const double estimate_mb = totalBytes / 1048576.0;
     cout << fmt::format("Sui estimated strategy storage: {:.1f} MiB", estimate_mb) << endl;
     if(sui::options.phases)cout<<"SUI_STATE_LAYOUT: "<<layoutStatistics.dump()<<endl;
-    if(const char* limit = std::getenv("SUI_SOLVER_MEMORY_LIMIT_MB")){
+    if(limit){
         const double limit_mb = std::stod(limit);
+        if (!std::isfinite(limit_mb) || limit_mb < 0)
+            throw runtime_error("Invalid strategy storage budget");
         if(limit_mb > 0 && estimate_mb > limit_mb){
             // Written for Sui by us: exact estimate for whole-GiB UI retry sizing.
             cerr << fmt::format("SUI_MEMORY_REQUIRED_MB: {:.17g}", estimate_mb) << endl;
@@ -107,6 +124,7 @@ PCfrSolver::PCfrSolver(shared_ptr<GameTree> tree, vector<PrivateCards> range1, v
             throw runtime_error(message);
         }
     }
+    if (sui::planOnly) throw sui::PlanComplete{};
     setTrainable(this->tree->getRoot());
     this->root_round = this->tree->getRoot()->getRound();
     if(this->root_round == GameTreeNode::GameRound::PREFLOP){
@@ -134,7 +152,7 @@ const vector<PrivateCards> &PCfrSolver::playerHands(int player) {
 vector<vector<float>> PCfrSolver::getReachProbs() {
     vector<vector<float>> retval(this->player_number);
     for(int player = 0;player < this->player_number;player ++){
-        vector<PrivateCards> player_cards = this->playerHands(player);
+        const auto& player_cards = this->playerHands(player);
         vector<float> reach_prob(player_cards.size());
         for(int i = 0;i < player_cards.size();i ++){
             reach_prob[i] = player_cards[i].weight;
@@ -165,6 +183,7 @@ void PCfrSolver::setTrainable(shared_ptr<GameTreeNode> root) {
     if(root->getType() == GameTreeNode::ACTION){
         shared_ptr<ActionNode> action_node = std::dynamic_pointer_cast<ActionNode>(root);
 
+        action_node->lockedHands.clear();
         int player = action_node->getPlayer();
 
         if(this->trainer == "cfr_plus"){
@@ -190,7 +209,7 @@ void PCfrSolver::setTrainable(shared_ptr<GameTreeNode> root) {
             }else{
                 throw runtime_error("gap not understand");
             }
-            if(sui::options.slab)action_node->setPacked(dealLayouts[player][gap],player_privates);
+            if(sui::options.slab)action_node->setPacked(dealLayouts[player][gap],player_privates,sui::compactRiver && gap > 0 && root->getRound() == GameTreeNode::RIVER);
             else action_node->setTrainable(vector<shared_ptr<Trainable>>(num),player_privates);
         }else{
             throw runtime_error(fmt::format("trainer {} not found",this->trainer));
@@ -200,6 +219,7 @@ void PCfrSolver::setTrainable(shared_ptr<GameTreeNode> root) {
         for(shared_ptr<GameTreeNode> one_child:childrens) setTrainable(one_child);
     }else if(root->getType() == GameTreeNode::CHANCE) {
         shared_ptr<ChanceNode> chance_node = std::dynamic_pointer_cast<ChanceNode>(root);
+        // The console may train the same structural tree more than once.
         shared_ptr<GameTreeNode> children = chance_node->getChildren();
         setTrainable(children);
     }
@@ -289,7 +309,7 @@ PCfrSolver::chanceUtility(int player, ChanceNode& node, const vector<float> &rea
     int card_num = node.getCards().size();
     if(card_num % 4 != 0) throw runtime_error("card num cannot round 4");
     // 可能的发牌情况,2代表每个人的holecard是两张
-    int possible_deals = node.getCards().size() - Card::long2board(current_board).size() - 2;
+    int possible_deals = node.getCards().size() - __builtin_popcountll(current_board) - 2;
     int oppo = 1 - player;
 
     //vector<float> chance_utility(reach_probs[player].size());
@@ -353,8 +373,7 @@ PCfrSolver::chanceUtility(int player, ChanceNode& node, const vector<float> &rea
         valid_cards.push_back(card);
     }
 
-    #pragma omp parallel for schedule(static)
-    for(int valid_ind = 0;valid_ind < valid_cards.size();valid_ind++) {
+    auto visitCard = [&](int valid_ind) {
         int card = valid_cards[valid_ind];
         Card *one_card = const_cast<Card *>(&(node.getCards()[card]));
         uint64_t card_long = Card::boardInt2long(one_card->getCardInt());//Card::boardCards2long(new Card[]{one_card});
@@ -416,7 +435,8 @@ PCfrSolver::chanceUtility(int player, ChanceNode& node, const vector<float> &rea
             // Written for Sui by us: move the returned vector directly into its result slot.
             results[one_card->getNumberInDeckInt()] = this->cfr(player, *child, new_reach_probs, iter, new_board_long, new_deal);
         }
-    }
+    };
+    sui::forEachCard(valid_cards.size(), visitCard);
 
     for(int card = 0;card < node.getCards().size();card ++) {
         Card *one_card = const_cast<Card *>(&(node.getCards()[card]));
@@ -485,7 +505,19 @@ PCfrSolver::actionUtility(int player, ActionNode& node, const vector<float> &rea
     }
 #endif
 
-    const vector<float> current_strategy = trainable->getcurrentStrategy();
+    if (sui::options.fused && sui::options.kernels && sui::options.slab &&
+        !sui::options.halfRegret && node_player == player && iter > warmup &&
+        !distributing_task && node.lockedHands.empty() &&
+        actions.size() >= 2 && actions.size() <= 4) {
+        vector<vector<float>> childrenValues(actions.size());
+        for (size_t a = 0; a < actions.size(); ++a)
+            childrenValues[a] = cfr(player, *children[a], reach_probs, iter, current_board, deal);
+        static_cast<PackedTrainable*>(trainable)->updateFromChildren(childrenValues, payoffs, iter + 1);
+        return payoffs;
+    }
+
+    auto current_strategy = trainable->getcurrentStrategy();
+    node.applyLocks(current_strategy);
 #ifdef DEBUG
     if (current_strategy.size() != actions.size() * node_player_private_cards.size()) {
         node.printHistory();
@@ -578,6 +610,10 @@ PCfrSolver::actionUtility(int player, ActionNode& node, const vector<float> &rea
             }
         }
 
+        for (const auto& lock : node.lockedHands)
+            for (size_t a = 0; a < actions.size(); ++a)
+                regrets[a * node_player_private_cards.size() + lock.first] = 0;
+
         if(!this->distributing_task) {
             if (iter > this->warmup) {
                 trainable->updateRegrets(regrets, iter + 1, reach_probs);
@@ -620,6 +656,12 @@ PCfrSolver::showdownUtility(int player, ShowdownNode& node, const vector<float> 
     const auto oppo_combs = this->rrm.getRiverCombos(oppo,oppo_private_cards,current_board);
 
     vector<float> payoffs = vector<float>(player_private_cards.size());
+
+    if (sui::options.leaf && player_combs.entry->range && oppo_combs.entry->range) {
+        compactShowdown(payoffs, reach_probs, player_combs.entry->compact,
+                        oppo_combs.entry->compact, win_payoff, lose_payoff);
+        return payoffs;
+    }
 
     float winsum = 0;
     sui::CardSums card_winsum(sui::options.stack);//node.card_sum;
@@ -674,6 +716,11 @@ PCfrSolver::terminalUtility(int player, TerminalNode& node, const vector<float> 
     const vector<PrivateCards>& oppo_hand = playerHands(oppo);
 
     vector<float> payoffs = vector<float>(this->playerHands(player).size());
+
+    if (sui::options.leaf) {
+        pcm.foldValues(player, reach_prob, current_board, player_payoff, payoffs);
+        return payoffs;
+    }
 
     float oppo_sum = 0;
     sui::CardSums oppo_card_sum(sui::options.stack);
@@ -780,18 +827,52 @@ void PCfrSolver::purnTree() {
     // TODO how to purn the tree, use wramup to start training in memory-save mode, and switch to purn tree directly to both save memory and speedup
 }
 
+void PCfrSolver::installLocks(const json& locks) {
+    lockSpecification = locks;
+    for (const auto& lock : locks) {
+        auto node = dynamic_pointer_cast<ActionNode>(tree->getRoot());
+        for (const auto& key : lock.at("path").get<vector<string>>()) {
+            if (!node) throw runtime_error("Invalid node lock path");
+            auto& actions = node->getActions();
+            auto it = find_if(actions.begin(), actions.end(), [&](GameActions& a){ return a.toString() == key; });
+            if (it == actions.end()) throw runtime_error("Unknown node lock action");
+            node = dynamic_pointer_cast<ActionNode>(node->getChildrens()[it-actions.begin()]);
+        }
+        if (!node) throw runtime_error("Node lock requires a decision");
+        vector<string> actions;
+        for (auto& a : node->getActions()) actions.push_back(a.toString());
+        const auto mix = lock.at("mix").get<vector<double>>();
+        if (actions != lock.at("actions").get<vector<string>>() || mix.size() != actions.size())
+            throw runtime_error("Node lock actions do not match the decision");
+        double total = 0;
+        for (auto p : mix) {
+            if (!isfinite(p) || p < 0 || p > 1) throw runtime_error("Invalid node lock frequency");
+            total += p;
+        }
+        if (abs(total - 1) >= 1e-6) throw runtime_error("Node lock frequencies must sum to one");
+        auto combos = lock.at("combos").get<vector<string>>();
+        if (combos.empty()) throw runtime_error("Empty node lock");
+        const auto& range = ranges[node->getPlayer()];
+        for (const auto& combo : combos) {
+            auto it = find_if(range.begin(), range.end(), [&](PrivateCards hand) {
+                string key = hand.toString();
+                return key == combo || key.substr(2) + key.substr(0, 2) == combo;
+            });
+            if (it == range.end() || !node->lockedHands.emplace(it-range.begin(), vector<float>(mix.begin(), mix.end())).second)
+                throw runtime_error("Unknown or repeated node lock combo");
+        }
+    }
+}
+
 void PCfrSolver::train() {
 
-    vector<vector<PrivateCards>> player_privates(this->player_number);
-    player_privates[0] = pcm.getPreflopCards(0);
-    player_privates[1] = pcm.getPreflopCards(1);
     if(this->use_isomorphism){
         this->findGameSpecificIsomorphisms();
     }
 
     if((!sui::checkpointPath.empty()||!sui::resumePath.empty())&&(warmup>0||monteCarolAlg!=MonteCarolAlg::NONE))throw runtime_error("Checkpointing requires deterministic full-tree training with warmup<=0");
     int completed=sui::resumePath.empty()?0:restoreCheckpoint();
-    BestResponse br = BestResponse(player_privates,this->player_number,this->pcm,this->rrm,this->deck,this->debug,this->color_iso_offset,this->split_round,this->num_threads);
+    BestResponse br = BestResponse(ranges,this->player_number,this->pcm,this->rrm,this->deck,this->debug,this->color_iso_offset,this->split_round,this->num_threads);
 
     auto setupStarted=sui::now();
     br.printExploitability(tree->getRoot(), 0, tree->getRoot()->getPot(), initial_board_long);
@@ -807,9 +888,16 @@ void PCfrSolver::train() {
     int checkInterval=this->print_interval;
     int lastChecked=completed;
     bool stoppedEarly=false;
+    const char* previewPath = std::getenv("SUI_SOLVER_PREVIEW_PATH");
+    const char* stream = std::getenv("SUI_SOLVER_PREVIEW_STDOUT");
+    const bool streamPreview = stream && string(stream) == "1";
+    const char* stopPath = std::getenv("SUI_SOLVER_STOP_PATH");
     for(int i = completed;i < this->iteration_number;i++){
-        if(completed>0)if(const char* path=std::getenv("SUI_SOLVER_STOP_PATH")){
-            if(access(path,F_OK)==0){stoppedEarly=true;break;}
+        // A stop can arrive during an exploitability check. A new solve needs
+        // one complete iteration before it can export a strategy.
+        if (completed > 0 && stopPath && access(stopPath, F_OK) == 0) {
+            stoppedEarly = true;
+            break;
         }
         auto iterationStarted=sui::now();
         for(int player_id = 0;player_id < this->player_number;player_id ++) {
@@ -825,23 +913,34 @@ void PCfrSolver::train() {
             }
         }
         completed=i+1;
-        if(std::getenv("SUI_SOLVER_PREVIEW_PATH"))cout<<"SUI_ITERATION: "<<completed<<endl;
         // Only the visible root range, after both player traversals have joined.
-        // Atomic replacement lets the UI read the latest complete animation frame.
-        if(const char* path=std::getenv("SUI_SOLVER_PREVIEW_PATH")){
-            auto root=std::static_pointer_cast<ActionNode>(tree->getRoot());
-            auto state=root->getTrainable(0,false);
-            if(state){
-                json frame;frame["node_type"]="action_node";frame["player"]=root->getPlayer();
-                vector<string> actions;for(auto&action:root->getActions())actions.push_back(action.toString());
-                frame["actions"]=actions;frame["strategy"]=state->dump_strategy(false);frame["iteration"]=completed;
-                string temporary=string(path)+".tmp";
-                {ofstream out(temporary,ios::binary|ios::trunc);out<<frame;out.close();
-                 if(out)rename(temporary.c_str(),path);else unlink(temporary.c_str());}
+        if (streamPreview || previewPath) {
+            cout << "SUI_ITERATION: " << completed << endl;
+            auto root = std::static_pointer_cast<ActionNode>(tree->getRoot());
+            if (auto state = root->getTrainable(0, false)) {
+                vector<string> actions;
+                for (auto& action : root->getActions()) actions.push_back(action.toString());
+                json frame = {
+                    {"node_type", "action_node"}, {"player", root->getPlayer()}, {"actions", actions},
+                    {"strategy", root->exportStrategy(*state)}, {"iteration", completed}
+                };
+                // Written for Sui by us: the GUI consumes newline-delimited
+                // root frames over a pipe. File output is for console tools.
+                if (streamPreview) {
+                    cout << "SUI_PREVIEW: " << frame.dump() << endl;
+                } else {
+                    const string temporary = string(previewPath) + ".tmp";
+                    ofstream out(temporary, ios::binary | ios::trunc);
+                    out << frame;
+                    out.close();
+                    if (out) rename(temporary.c_str(), previewPath);
+                    else unlink(temporary.c_str());
+                }
             }
         }
-        if(const char* path=std::getenv("SUI_SOLVER_STOP_PATH")){
-            if(access(path,F_OK)==0){stoppedEarly=true;break;}
+        if (stopPath && access(stopPath, F_OK) == 0) {
+            stoppedEarly = true;
+            break;
         }
         if(sui::checkpointEvery&&completed%sui::checkpointEvery==0)saveCheckpoint(completed);
         sui::phase("cfr_iteration",iterationStarted);
@@ -960,7 +1059,7 @@ void PCfrSolver::reConvertJson(const shared_ptr<GameTreeNode>& node,json& strate
         }
         shared_ptr<Trainable> trainable = one_node->getTrainable(deal,false);
         if(trainable != nullptr) {
-            (*retval)["strategy"] = trainable->dump_strategy(false);
+            (*retval)["strategy"] = one_node->exportStrategy(*trainable);
             for(vector<int> one_exchange:exchange_color_list){
                 int rank1 = one_exchange[0];
                 int rank2 = one_exchange[1];
@@ -982,13 +1081,16 @@ void PCfrSolver::reConvertJson(const shared_ptr<GameTreeNode>& node,json& strate
             retval = &strategy;
         }
 
+        // Written for Sui by us: a street export ends at the chance marker.
+        // Do not enumerate runouts that the caller did not request.
+        (*retval)["node_type"] = "chance_node";
+        if (depth + 1 >= max_depth) {
+            (*retval)["deal_number"] = 0;
+            return;
+        }
         shared_ptr<ChanceNode> chanceNode = (sui::options.dispatch ? std::static_pointer_cast<ChanceNode>(node) : std::dynamic_pointer_cast<ChanceNode>(node));
         const vector<Card>& cards = chanceNode->getCards();
         shared_ptr<GameTreeNode> childerns = chanceNode->getChildren();
-        vector<string> card_strs;
-        for(Card card:cards)
-            card_strs.push_back(card.toString());
-
         json& dealcards = (*retval)["dealcards"];
         for(int i = 0;i < cards.size();i ++){
             vector<vector<int>> new_exchange_color_list(exchange_color_list);
@@ -1055,12 +1157,8 @@ void PCfrSolver::reConvertJson(const shared_ptr<GameTreeNode>& node,json& strate
 
             this->reConvertJson(childerns,dealcards,one_card_str,depth + 1,max_depth,new_prefix,new_deal,new_exchange_color_list,child_board_long);
         }
-        if((*retval)["dealcards"].empty()){
-            (*retval).erase("dealcards");
-        }
-
         (*retval)["deal_number"] = dealcards.size();
-        (*retval)["node_type"] = "chance_node";
+        if(dealcards.empty()) retval->erase("dealcards");
     }else{
         throw runtime_error("node type unknown!!");
     }
@@ -1075,6 +1173,7 @@ json PCfrSolver::dumps(bool with_status,int depth) {
     if(const char* enabled=std::getenv("SUI_SOLVER_EXPORT_EV"); enabled && string(enabled)=="1") {
         cout << "Evaluating strategy EVs" << endl;
         BestResponse evaluator(ranges,player_number,pcm,rrm,deck,false,color_iso_offset,split_round,num_threads);
+        const auto started=sui::now();
         const auto values=evaluator.policyEvs(tree->getRoot(),initial_board_long);
         std::function<void(shared_ptr<GameTreeNode>,json&)> attach = [&](shared_ptr<GameTreeNode> node,json& out) {
             if(node->getType()!=GameTreeNode::ACTION || !out.is_object()) return;
@@ -1087,6 +1186,7 @@ json PCfrSolver::dumps(bool with_status,int depth) {
             }
         };
         attach(tree->getRoot(),retjson);
+        sui::phase("policy_ev", started);
     }
     return std::move(retjson);
 }
@@ -1118,6 +1218,8 @@ uint64_t identityHash(const string &s) {
 string PCfrSolver::checkpointIdentity() {
   json identity;
   identity["version"] = "sui-dcfr-1";
+  if (!lockSpecification.empty()) identity["nodeLocks"] = lockSpecification;
+  if (sui::compactRiver) identity["riverAverage"] = "cdf8-v1";
   identity["warmup"] = warmup;
   identity["board"] = initial_board_long;
   identity["blocked"] = sui::options.blocked;

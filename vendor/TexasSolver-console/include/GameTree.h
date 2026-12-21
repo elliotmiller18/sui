@@ -24,6 +24,7 @@ private:
     string tree_json_dir;
     shared_ptr<GameTreeNode> root = nullptr;
     Deck deck;
+    bool currentStreetOnly = false;
     enum BetType{
         BET,
         DONK,
@@ -40,7 +41,7 @@ public:
             float big_blind,
             float stack,
             GameTreeBuildingSettings buildingSettings,
-            float allin_threshold
+            float allin_threshold, bool currentStreetOnly = false
     );
     shared_ptr<GameTreeNode> __build(shared_ptr<GameTreeNode> node,Rule rule);
     shared_ptr<GameTreeNode> __build(shared_ptr<GameTreeNode> node,Rule rule,string last_action,int check_times,int raise_times);

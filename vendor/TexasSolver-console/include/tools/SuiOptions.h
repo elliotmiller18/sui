@@ -6,6 +6,8 @@
 // traversal.
 namespace sui {
 struct Options {
+  bool simd = false;
+  bool balance = false, fused = false, leaf = false, kernels = false, bulkRanks = false;
   bool stack = false, scalar = false, masks = false, dispatch = false,
        coefficients = false;
   bool arena = false, borrowState = false, canonicalSlabs = false;
@@ -15,8 +17,10 @@ struct Options {
   bool weakParent = false, lazyBr = false, adaptive = false, phases = false;
 };
 extern Options options;
-extern std::string checkpointPath, resumePath, stateDirectory;
-extern bool mappedState, recomputeCache;
+struct PlanComplete {};
+extern bool planOnly;
+extern std::string checkpointPath, resumePath;
+extern bool recomputeCache, compactRiver;
 extern int checkpointEvery;
 void phase(const char *label, unsigned long long started);
 unsigned long long now();
@@ -57,19 +61,16 @@ template <class T> class Scratch {
 public:
   std::vector<T> value;
   explicit Scratch(size_t n) {
-    bool reused = false;
+    // All reach and regret callers overwrite every entry before reading.
     if (options.arena) {
       auto &p = pool();
       if (!p.buffers.empty()) {
-        reused = true;
         value = std::move(p.buffers.back());
         p.buffers.pop_back();
         p.bytes -= value.capacity() * sizeof(T);
       }
     }
     value.resize(n);
-    if (reused)
-      std::fill(value.begin(), value.end(), T{});
   }
   ~Scratch() {
     if (options.arena) {

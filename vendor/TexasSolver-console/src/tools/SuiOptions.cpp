@@ -7,14 +7,21 @@
 #include <vector>
 namespace sui {
 Options options;
-std::string checkpointPath, resumePath, stateDirectory;
-bool mappedState = false, recomputeCache = false;
+bool planOnly = false;
+std::string checkpointPath, resumePath;
+bool recomputeCache = false, compactRiver = false;
 int checkpointEvery = 0;
 struct Flag {
   const char *name;
   bool Options::*field;
 };
-static const Flag flags[] = {{"canonical-slabs", &Options::canonicalSlabs},
+static const Flag flags[] = {{"simd", &Options::simd},
+                             {"balance", &Options::balance},
+                             {"fused", &Options::fused},
+                             {"leaf", &Options::leaf},
+                             {"kernels", &Options::kernels},
+                             {"bulk-ranks", &Options::bulkRanks},
+                             {"canonical-slabs", &Options::canonicalSlabs},
                              {"borrow-state", &Options::borrowState},
                              {"arena", &Options::arena},
                              {"stack", &Options::stack},
@@ -37,7 +44,7 @@ static const Flag flags[] = {{"canonical-slabs", &Options::canonicalSlabs},
                              {"phases", &Options::phases}};
 void configure(const std::string &spec) {
   options = {};
-  mappedState = false;
+  compactRiver = false;
   recomputeCache = false;
   std::stringstream input(spec);
   std::string token;
@@ -49,7 +56,7 @@ void configure(const std::string &spec) {
     }
     if (token == "baseline" || token == "none") {
       options = {};
-      mappedState = false;
+      compactRiver = false;
       recomputeCache = false;
       continue;
     }
@@ -61,12 +68,13 @@ void configure(const std::string &spec) {
           options.*(f.field) = enabled;
       // A later preset replaces numerical/check policies. In particular,
       // all,safe must not silently retain reduced-precision arrays.
+      compactRiver = false;
       options.halfAverage = enabled && token != "safe";
       options.halfRegret = options.adaptive = enabled && token == "all";
       continue;
     }
-    if (token == "mapped") {
-      mappedState = enabled;
+    if (token == "compact-river") {
+      compactRiver = enabled;
       continue;
     }
     if (token == "recompute-cache") {
@@ -83,7 +91,9 @@ void configure(const std::string &spec) {
     if (!found)
       throw std::runtime_error("Unknown optimization: " + token);
   }
-  if (mappedState || !checkpointPath.empty() || !resumePath.empty() ||
+  if (compactRiver && (options.halfRegret || options.halfAverage || !options.blocked))
+    throw std::runtime_error("compact-river requires float32 regrets and blocked rows. Use safe,compact-river");
+  if (!checkpointPath.empty() || !resumePath.empty() ||
       options.blocked || options.halfAverage || options.halfRegret)
     options.slab = true;
 }
@@ -96,7 +106,7 @@ std::string configuration() {
       s += f.name;
     }
   for (const auto &name :
-       {mappedState ? "mapped" : "", recomputeCache ? "recompute-cache" : ""})
+       {compactRiver ? "compact-river" : "", recomputeCache ? "recompute-cache" : ""})
     if (*name) {
       if (!s.empty())
         s += ",";

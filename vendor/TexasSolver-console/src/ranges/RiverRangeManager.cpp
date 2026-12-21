@@ -23,7 +23,8 @@ RiverCacheEntry RiverRangeManager::build(const vector<PrivateCards> &range,
     for (int i = 0; i < range.size(); ++i)
       if (!(range[i].toBoardLong() & board))
         entry.compact.push_back(
-            {handEvaluator->get_rank(range[i].toBoardLong(), board), i});
+            {uint16_t(handEvaluator->get_rank(range[i].toBoardLong(), board)),
+             uint16_t(i), uint8_t(range[i].card1), uint8_t(range[i].card2)});
     std::sort(entry.compact.begin(), entry.compact.end(),
               [](const auto &a, const auto &b) { return a.rank > b.rank; });
   } else {
@@ -89,4 +90,37 @@ RiverRangeManager::getRiverCombos(int player, const vector<PrivateCards> &range,
   std::lock_guard<std::mutex> guard(*maplock);
   auto result = maps[player].emplace(board, std::move(entry));
   return {&result.first->second};
+}
+
+// Written for Sui. Ties never enter either sum. Keep reverse accumulation
+// for losses, including its subtraction and multiply-add order.
+void compactShowdown(vector<float> &payoffs, const vector<float> &reach,
+                     const vector<CompactRiverComb> &hero,
+                     const vector<CompactRiverComb> &villain, float win,
+                     float lose) {
+  float blocked[52] = {};
+  float total = 0;
+  size_t j = 0;
+  auto add = [&](const CompactRiverComb &other) {
+    float weight = reach[other.reach_prob_index];
+    total += weight;
+    blocked[other.card1] += weight;
+    blocked[other.card2] += weight;
+  };
+  for (const auto &h : hero) {
+    while (j < villain.size() && villain[j].rank > h.rank)
+      add(villain[j++]);
+    payoffs[h.reach_prob_index] =
+        (total - blocked[h.card1] - blocked[h.card2]) * win;
+  }
+  std::fill_n(blocked, 52, 0.f);
+  total = 0;
+  j = villain.size();
+  for (size_t i = hero.size(); i > 0; --i) {
+    const auto &h = hero[i - 1];
+    while (j && villain[j - 1].rank < h.rank)
+      add(villain[--j]);
+    payoffs[h.reach_prob_index] +=
+        (total - blocked[h.card1] - blocked[h.card2]) * lose;
+  }
 }

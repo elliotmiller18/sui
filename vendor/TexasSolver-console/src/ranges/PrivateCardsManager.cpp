@@ -12,18 +12,17 @@ PrivateCardsManager::PrivateCardsManager(vector<vector<PrivateCards>> private_ca
                                          uint64_t initialboard) {
     this->private_cards = private_cards;
     this->player_number = player_number;
-    this->card_player_index = vector<vector<int>>(52 * 52);
-    for(int i = 0;i < 52 * 52;i ++){
-        this->card_player_index[i] = vector<int>(this->player_number,-1);
-    }
-
-    // 用一个二维数组记录每个Private Combo的对应index,方便从一方的手牌找对方的同名卡牌的index
-    for(int player_id = 0;player_id < player_number;player_id ++){
-        vector<PrivateCards> privateCombos = private_cards[player_id];
-        for(int i = 0;i < privateCombos.size();i ++){
-            PrivateCards one_private_combo = privateCombos[i];
-            this->card_player_index[one_private_combo.hashCode()][player_id] = i;
-        }
+    if (private_cards.size() != 2 || player_number != 2)
+        throw runtime_error("Root range normalization requires two players");
+    // Written for Sui. Precompute same-combo corrections once per range.
+    for (int p = 0; p < 2; ++p) {
+        int16_t index[52 * 52];
+        std::fill_n(index, 52 * 52, -1);
+        auto& opponents = private_cards[1 - p];
+        for (size_t i = 0; i < opponents.size(); ++i)
+            index[opponents[i].hashCode()] = i;
+        for (auto& h : private_cards[p])
+            foldHands[p].push_back({uint8_t(h.card1), uint8_t(h.card2), index[h.hashCode()]});
     }
 
     this->initialboard = initialboard;
@@ -34,14 +33,28 @@ vector<PrivateCards>& PrivateCardsManager::getPreflopCards(int player) {
     return this->private_cards[player];
 }
 
-int PrivateCardsManager::indPlayer2Player(int from_player, int to_player, int index) {
-    if(index < 0 || index >= this->getPreflopCards(from_player).size()) throw runtime_error("index out of range");
-    //PrivateCards player_combo = this->getPreflopCards(from_player)[index];
-    int to_player_index = this->card_player_index[this->private_cards[from_player][index].hashCode()][to_player];
-    if(to_player_index == -1){
-        return -1;
-    }else {
-        return to_player_index;
+int PrivateCardsManager::indPlayer2Player(int from, int to, int index) const {
+    const auto& hand = foldHands[from].at(index);
+    return from == to ? index : hand.same;
+}
+
+void PrivateCardsManager::foldValues(int player, const vector<float>& reach, uint64_t board,
+                                     float payoff, vector<float>& values) const {
+    // Reach is already zero for opponent hands blocked by a chance card.
+    float blocked[52] = {}, total = 0;
+    const auto& opponents = foldHands[1-player];
+    for (size_t i = 0; i < opponents.size(); ++i) {
+        const auto& h = opponents[i];
+        blocked[h.first] += reach[i];
+        blocked[h.second] += reach[i];
+        total += reach[i];
+    }
+    const auto& hands = foldHands[player];
+    for (size_t i = 0; i < hands.size(); ++i) {
+        const auto& h = hands[i];
+        if (board & ((1ULL << h.first) | (1ULL << h.second))) continue;
+        const float same = h.same < 0 ? 0 : reach[h.same];
+        values[i] = payoff * (total - blocked[h.first] - blocked[h.second] + same);
     }
 }
 

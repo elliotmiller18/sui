@@ -16,6 +16,7 @@ using namespace std;
 
 class PokerSolver {
 public:
+    json nodeLocks = json::array();
     PokerSolver();
     PokerSolver(string ranks,string suits,string compairer_file,int compairer_file_lines);
     void load_game_tree(string game_tree_file);
@@ -28,7 +29,7 @@ public:
             float big_blind,
             float stack,
             GameTreeBuildingSettings buildingSettings,
-            float allin_threshold
+            float allin_threshold, bool currentStreetOnly = false
     );
     void train(
             string p1_range,
@@ -46,6 +47,8 @@ public:
     void dump_strategy(string dump_file,int dump_rounds);
 private:
     shared_ptr<Dic5Compairer> compairer;
+    string dictionaryFile;
+    int dictionaryLines = 0;
     Deck deck;
     shared_ptr<GameTree> game_tree;
     shared_ptr<Solver> solver;

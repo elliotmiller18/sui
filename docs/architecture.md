@@ -35,6 +35,19 @@ setup.json, carried between streets and remembered in the UI. Other scratch allo
 estimate. Solves target 2% exploitability with up to four threads and 200
 iterations. Current defaults disable suit isomorphism.
 
+The runner creates each output directory exclusively so simultaneous requests
+cannot overwrite one another. Live progress, completed solves and the cache use
+the same log parser. It tracks the last reported iteration separately from the
+iteration whose exploitability was measured.
+
+The GUI requests a stream of root previews on the solver's stdout pipe.
+The reader assembles newline-delimited frames across partial reads, keeps
+the newest complete frame under the controller lock and forwards ordinary
+lines to the log. The UI checks for a new frame every 100 ms. Stderr goes
+directly to the log so the parent lifetime watcher can record a shutdown
+even after the GUI disappears. Console profiling tools can still request
+file previews. See [save sizes and the storage test](solve-cache.md#what-a-save-writes).
+
 Future streets are modeled but only the current street is exported. After a
 card is chosen, the app solves again using action-conditioned exact ranges,
 current pot/stacks and the selected sizes. Changes to size checkboxes affect
@@ -55,7 +68,7 @@ Their workspace, output, and compiler caches are removed by `scripts/test.sh`.
 
 The workspace Edit range slot becomes Cancel during a solve and stays enabled. It cancels the current process, escalates
 to SIGKILL if needed after two seconds, and waits for worker completion before
-resetting the hand. Cancelled results are discarded. Each solve uses a fresh
+returning to the setup or prior street. Cancelled results are discarded. Each solve uses a fresh
 controller, so cancellation cannot poison later solves. CLI users may still
 set an explicit --timeout; the GUI has no deadline.
 
@@ -64,6 +77,9 @@ and displayed BB amount. Preflop records include automatic navigation folds;
 PostflopHandoff and PostflopInput carry these into postflop. Postflop appends an
 action only after validation, before mutating the pot/stack used for its label,
 and copies history into nextStreetInput. Setup JSON retains prior-street history.
+Imported preflop actions are checked before updating the pot or action queue.
+Postflop checks the actor and frequency vectors during both charting and replay
+because restoring history can visit decisions that the grid never displays.
 Desktop draws the record as colored tiles grouped by street in a separate
 scrolling panel. Table/mode controls are setup-only; rake remains at the top and is disabled during editing/solving. Betting/RAM controls
 are visible for initial solves and pending next-street solves, then hidden
@@ -80,9 +96,9 @@ renders compact cells with native percentage tooltips and accessibility labels.
 
 The console engine also has opt-in implementation experiments selected by
 `--optimizations` or `SUI_SOLVER_OPTIMIZATIONS`. Sui forwards its optional
-`--solver-optimizations` selection to child solvers; omission retains baseline
-behavior. Exact and reduced-precision presets, checkpoint format, file-backed
-state limitations and benchmarking commands are documented in
+`--solver-optimizations` selection to child solvers. The default is `safe` in
+the engine and in cache identity. Exact and reduced-precision presets, checkpoint format, compact
+river averages and benchmarking commands are documented in
 [solver-optimization-experiments.md](solver-optimization-experiments.md).
 
 Editable preflop profiles are stored by table size, seat and stakes in the user's
@@ -125,7 +141,10 @@ priorities so visible controls keep their natural width and history takes the
 remaining space. ActionHistoryScrollView clamps scrolling after layout, hides
 the indicator when content fits, follows appended actions, and preserves the
 position of unchanged history. Rewinding to shorter history resets to the start;
-rebuilding the street buttons does not change the viewport width.
+street buttons remain in the fixed-height panel even when the history is empty.
+The desktop retains the last solve while the user explores a different setup.
+Only selecting another solved street or successfully replacing the solve
+ends that separation. Temporary preflop actions cannot update the prior record.
 
 ## Commands and modal ownership
 

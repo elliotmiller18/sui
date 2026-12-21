@@ -6,7 +6,10 @@
 #include <mutex>
 #include <unordered_map>
 struct CompactRiverComb {
-  int rank, reach_prob_index;
+  // The deck has at most 1326 private combos. Keep both blocker IDs in
+  // the sorted stream so both showdown sweeps can skip the range indirection.
+  uint16_t rank, reach_prob_index;
+  uint8_t card1, card2;
 };
 struct RiverCacheEntry {
   vector<RiverCombs> original;
@@ -33,6 +36,12 @@ struct RiverCombView {
     return {c.rank, c.private_cards, c.reach_prob_index};
   }
 };
+// Both training and best response use the same ordered win/loss sweeps.
+void compactShowdown(vector<float> &payoffs, const vector<float> &reach,
+                     const vector<CompactRiverComb> &hero,
+                     const vector<CompactRiverComb> &villain, float win,
+                     float lose);
+
 class RiverRangeManager {
 public:
   RiverRangeManager();

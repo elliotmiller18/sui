@@ -65,6 +65,8 @@ import Foundation
             assert(try! manual.defaultChart() == nil)
             assert(!chart.source.contains("GTO") && chart.frequencies["AA"]![chart.actions.firstIndex(of: "Fold")!] == 1)
             try manual.beginRangeEdit(); try manual.setMix([0,0,0,1], for: "AA")
+            let kingRaise = Double(count) / 10
+            try manual.setMix([1-kingRaise,0,0,kingRaise], for: "KK")
             let saved = try presets.save(manual.activeProfile!, name: "Unraked \(count)")
             try manual.finishRangeEdit(saved)
             assert(saved.scope.stakes == "Unraked")

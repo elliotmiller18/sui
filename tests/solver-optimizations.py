@@ -10,9 +10,12 @@ with tempfile.TemporaryDirectory(prefix='sui-optimization-tests-') as tmp:
     work=Path(tmp)
     def run(name,config,flags='baseline',iterations=11,extra=(),ok=True,mode='holdem'):
         d=work/name;d.mkdir();(d/'input.txt').write_text(bench.script(config,iterations,0,config.get('threads',1)).replace('set_dump_rounds 1',f"set_dump_rounds {config.get('dumpRounds',1)}"))
-        p=subprocess.run([str(B),'-i','input.txt','-r',str(RES),'-m',mode,'--optimizations',flags,*map(str,extra)],cwd=d,env=dict(os.environ,SUI_SOLVER_MEMORY_LIMIT_MB='2048'),capture_output=True,text=True,timeout=120)
+        p=subprocess.run([str(B),'-i','input.txt','-r',str(RES),'-m',mode,*(['--optimizations',flags] if flags else []),*map(str,extra)],cwd=d,env=dict(os.environ,SUI_SOLVER_MEMORY_LIMIT_MB='2048',SUI_SOLVER_OPTIMIZATIONS='',SUI_SOLVER_EXPORT_EV='1'),capture_output=True,text=True,timeout=120)
         assert (p.returncode==0)==ok,(name,p.stdout[-1800:],p.stderr)
         if not ok:return None
+        if not flags:
+            options=next(line for line in p.stdout.splitlines() if line.startswith('SUI_OPTIMIZATIONS:'))
+            assert 'slab' in options and 'kernels' in options and 'half-' not in options and 'adaptive' not in options
         data=json.loads((d/'result.json').read_text());assert all(math.isfinite(v) for _,v in bench.flatten(data))
         return data,[(x['iteration'],x['exploitibility']) for x in map(json.loads,(d/'tmp_log.txt').read_text().splitlines())]
     fixtures=[dict(next(c for c in bench.cases() if c['name']=='narrow-flop'),raises=3),
@@ -23,9 +26,19 @@ with tempfile.TemporaryDirectory(prefix='sui-optimization-tests-') as tmp:
         old=run(f'base-{i}',c)
         for flags in ['safe','safe,no-blocked','safe,no-slab,no-blocked','safe,no-cache,no-compact-cache','safe,no-borrow-state','safe,no-canonical-slabs']:
             new=run(f'exact-{i}-{flags}',c,flags);assert new==old,(i,flags,'exact behavior changed')
-        for flags in ['memory','all','safe,mapped']:
+        for flags in ['memory','all']:
             new=run(f'numeric-{i}-{flags}',c,flags);assert new is not None
-            if flags=='safe,mapped':assert new==old
+    # Full chart inputs cover vector tails, every common action count, policy
+    # EVs, overlapping ranges and the actual default (no optimizer argument).
+    broad = dict(next(c for c in bench.cases() if c['name']=='srp-turn'),threads=4)
+    expected = run('broad-old', broad)
+    for label,flags in [('default',None),('scalar','safe,no-simd'),('unfused','safe,no-fused'),
+                        ('generic','safe,no-kernels'),('static','safe,no-balance'),('legacy-leaf','safe,no-leaf')]:
+        assert run('broad-'+label,broad,flags)==expected,label
+    # Every future state, including blocked-hand rows and hidden river decisions.
+    for label,flags in [('new','safe'),('reference','safe,no-simd,no-kernels,no-leaf,no-balance,no-bulk-ranks')]:
+        run('state-'+label,broad,flags,iterations=3,extra=['--checkpoint',work/(label+'.bin')])
+    assert (work/'new.bin').read_bytes()==(work/'reference.bin').read_bytes()
     iso_turn=dict(fixtures[2],board='As,8s,3h,2s',stack=3,pot=8,raises=1,dumpRounds=2)
     assert run('iso-turn-export-base',iso_turn)==run('iso-turn-export-packed',iso_turn,'safe')
     c=fixtures[-1]
@@ -66,4 +79,4 @@ with tempfile.TemporaryDirectory(prefix='sui-optimization-tests-') as tmp:
         assert p.returncode==0,(p.stdout[-1000:],p.stderr)
         assert 'SUI_EVALUATOR_VALIDATED' in p.stdout
     assert not list(work.glob('*.tmp.*'))
-print('Optimization checks passed: exact A/B, all flags, numerical finiteness, unchanged float32 learning regrets, preset reset, mmap, checkpoint/resume/corruption, short deck, exhaustive evaluator.')
+print('Optimization checks passed: exact A/B, all flags, numerical finiteness, unchanged float32 learning regrets, preset reset, checkpoint/resume/corruption, short deck, exhaustive evaluator.')

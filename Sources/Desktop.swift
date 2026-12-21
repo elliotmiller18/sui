@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 
 // Shared surfaces and typography keep the workspace and its sheets in step.
 enum SuiStyle {
@@ -47,6 +48,7 @@ final class StrategyActionButton: NSButton {
 
 func color(_ label: String) -> NSColor {
     let text = label.lowercased()
+    if text == "unlocked" { return NSColor(calibratedWhite: 0.28, alpha: 1) }
     if text.contains("unassigned") { return NSColor(calibratedWhite: 0.20, alpha: 1) }
     if text.contains("fold") { return NSColor(calibratedRed: 0.26, green: 0.35, blue: 0.45, alpha: 1) }
     // Written for Sui by us: a limp is a passive action, distinct from a raise.
@@ -60,10 +62,62 @@ func color(_ label: String) -> NSColor {
     }
     return SuiStyle.accent
 }
+final class SeatTile: NSView {
+    static let size = NSSize(width: 36, height: 36)
+    static let font = NSFont.systemFont(ofSize: 15, weight: .bold)
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize { Self.size }
+
+    func show(_ seat: String?, acting: Bool = false) {
+        self.seat = seat ?? ""
+        isHidden = self.seat.isEmpty
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(acting && !self.seat.isEmpty ? "\(self.seat) to act" : self.seat)
+        needsDisplay = true
+    }
+
+    private(set) var seat = ""
+
+    override func draw(_ dirtyRect: NSRect) {
+        Self.draw(seat, in: bounds, over: window?.backgroundColor ?? SuiStyle.background)
+    }
+
+    static func draw(_ seat: String, in rect: NSRect, over surface: NSColor) {
+        guard !seat.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
+        let rgb = surface.usingColorSpace(.sRGB) ?? SuiStyle.background
+        let brightness = rgb.redComponent * 0.2126 + rgb.greenComponent * 0.7152 + rgb.blueComponent * 0.0722
+        let shade = brightness > 0.35
+            ? rgb.blended(withFraction: 0.43, of: .black)
+            : rgb.blended(withFraction: 0.15, of: .white)
+        (shade ?? rgb).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+        let text = NSAttributedString(string: seat.uppercased(), attributes: [.font: font, .foregroundColor: NSColor.white])
+        let line = CTLineCreateWithAttributedString(text)
+        let glyphs = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        guard glyphs.width > 0, glyphs.height > 0 else { return }
+
+        // Keep a common ink height and condense only the labels that need more width.
+        let heightScale = (rect.height - 8) / glyphs.height
+        let widthScale = min(heightScale, (rect.width - 2) / glyphs.width)
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.translateBy(x: rect.midX, y: rect.midY)
+        context.scaleBy(x: widthScale, y: -heightScale)
+        context.textMatrix = .identity
+        context.textPosition = CGPoint(x: -glyphs.midX, y: -glyphs.midY)
+        CTLineDraw(line, context)
+    }
+}
+
 // Written for Sui by us: a horizontally scrolling, colored record of the hand.
 final class ActionHistoryStrip: NSView {
+    private static let actionTop: CGFloat = 18
+    private static let actionHeight = SeatTile.size.height + 32
+    static let height = actionTop + actionHeight + 4
+
     var onStreet: ((String) -> Void)?
-    var onFirstAction: (() -> Void)?
     var onAction: ((Int) -> Void)?
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
@@ -71,13 +125,12 @@ final class ActionHistoryStrip: NSView {
         for group in groups {
             let width = groupWidth(group)
             if point.x >= x && point.x < x + width {
-                if point.y >= 18 && point.y <= 70 {
+                if (Self.actionTop...Self.actionTop + Self.actionHeight).contains(point.y) {
                     let index = Int((point.x - x) / 80)
                     if group.actions.indices.contains(index), point.x - x - CGFloat(index) * 80 <= 74 {
-                        if let onAction = onAction { onAction(offset + index) }
-                        else if offset + index == 0 { onFirstAction?() }
+                        onAction?(offset + index)
                     }
-                } else if point.y < 18 { onStreet?(group.street) }
+                } else if point.y < Self.actionTop { onStreet?(group.street) }
                 return
             }
             x += width; offset += group.actions.count
@@ -97,7 +150,7 @@ final class ActionHistoryStrip: NSView {
                 groups[last].actions.append(action)
             } else { groups.append((action.street, action.board, [action])) }
         }
-        frame = NSRect(x: 0, y: 0, width: max(1, groups.reduce(CGFloat(0)) { $0 + groupWidth($1) }), height: 74)
+        frame = NSRect(x: 0, y: 0, width: max(1, groups.reduce(CGFloat(0)) { $0 + groupWidth($1) }), height: Self.height)
         needsDisplay = true
         let description = actions.map { action -> String in
             let detail = action.action.lowercased().contains("bb") || action.amountText.isEmpty ? action.action : action.action + " · " + action.amountText
@@ -112,13 +165,19 @@ final class ActionHistoryStrip: NSView {
             let title = group.street.uppercased() + "  " + group.board.map(cardDisplay).joined(separator: " ")
             suitColoredText(title, font: .systemFont(ofSize: 10, weight: .semibold), rankColor: .secondaryLabelColor).draw(at: NSPoint(x: x, y: 0))
             for (index, action) in group.actions.enumerated() {
-                let rect = NSRect(x: x + CGFloat(index) * 80, y: 18, width: 74, height: 52)
+                let rect = NSRect(x: x + CGFloat(index) * 80, y: Self.actionTop, width: 74, height: Self.actionHeight)
                 let fill = color(action.action)
                 fill.setFill(); NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
                 let rgb = fill.usingColorSpace(.deviceRGB) ?? fill
                 let light = rgb.redComponent * 0.2126 + rgb.greenComponent * 0.7152 + rgb.blueComponent * 0.0722 > 0.62
                 let ink: NSColor = light ? .black : .white
-                let lines: [(String, CGFloat, NSFont)] = [(action.seat, 4, .systemFont(ofSize: 10, weight: .medium)), (action.kind, 19, .systemFont(ofSize: 11, weight: .semibold)), (action.amountText, 34, .monospacedDigitSystemFont(ofSize: 11, weight: .medium))]
+                let seatRect = NSRect(x: rect.midX - SeatTile.size.width / 2, y: rect.minY + 2,
+                                      width: SeatTile.size.width, height: SeatTile.size.height)
+                SeatTile.draw(action.seat, in: seatRect, over: fill)
+                let lines: [(String, CGFloat, NSFont)] = [
+                    (action.kind, SeatTile.size.height + 2, .systemFont(ofSize: 11, weight: .semibold)),
+                    (action.amountText, SeatTile.size.height + 16, .monospacedDigitSystemFont(ofSize: 11, weight: .medium))
+                ]
                 for (text, offset, font) in lines {
                     let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
                     let width = (text as NSString).size(withAttributes: attributes).width
@@ -434,15 +493,64 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let solveCache: SolveCache
     let studyStore: HandStudyStore
     var activeStudy: HandStudy?
+    // Exploring another setup must not write its actions or ranges into the
+    // last solve. Keep references to the original decision until a street
+    // is revisited or a replacement result has been accepted.
+    private struct RetainedSolve {
+        let pre: Preflop?
+        var post: Postflop?
+        let players: Int
+        let stakes: String
+        let drafts: [String: StartingRangePresetDraft]
+    }
+    private var retainedSolve: RetainedSolve?
+    private var solvedDecision: Postflop? { retainedSolve?.post ?? postflop }
+    private func retainSolve() {
+        guard retainedSolve == nil, postflop != nil || !streetSolves.entries.isEmpty else { return }
+        retainedSolve = RetainedSolve(pre: preflop, post: postflop,
+            players: activeStudy?.players ?? preflop?.players ?? tableSize.selectedItem?.tag ?? 6,
+            stakes: activeStudy?.stakes ?? preflop?.stakes ?? stakesPicker.titleOfSelectedItem ?? "NL50",
+            drafts: startingRangeDrafts)
+    }
+    private func returnToSolve(_ post: Postflop) {
+        if let saved = retainedSolve {
+            preflop = saved.pre
+            tableSize.selectItem(withTag: saved.players)
+            stakesPicker.selectItem(withTitle: saved.stakes)
+            startingRangeDrafts = saved.drafts
+            retainedSolve = nil
+        }
+        postflop = post; pendingHandoff = nil; setup.isHidden = true; flopSetup.isHidden = true
+        mode.selectItem(at: 1)
+        restoreSolveSettings(post.input); renderPostflop()
+    }
+    // Automatic recovery records do not replace the user's naming decision.
+    private var solveChanged = false
+    var needsSolveSave: Bool {
+        if solveChanged { return true }
+        guard let post = solvedDecision else { return false }
+        guard let active = activeStudy, !active.streets.isEmpty else { return true }
+        let id = UUID(uuidString: URL(fileURLWithPath: post.resultPath).lastPathComponent)
+        return id != active.currentSolveID || post.actionHistory != active.history
+    }
+    var chooseSolveExit: (String) -> DraftExitChoice = DraftExitChoice.ask
+    private var resolvingSolveExit = false
+    private var saveAfterStop: ((Bool) -> Void)?
+    private weak var solveNameEditor: RangeNameEditor?
+    private var closingAfterApproval = false
     let saveStudyButton = NSButton(title: "Save solve", target: nil, action: nil)
     let saveRangeButton = NSButton(title: "Save range", target: nil, action: nil)
-    let loadRangesButton = NSButton(title: "Load range", target: nil, action: nil)
+    let gameButton = NSButton()
+    let rangeButton = NSButton(title: "Range", target: nil, action: nil)
+    private let gamePopover = NSPopover()
     let rakePicker = NSSegmentedControl(labels: ["NL50", "NL500", "Unraked"], trackingMode: .selectOne, target: nil, action: nil)
     let savedSolvesButton=NSButton(title: "Load solve",target: nil,action: nil)
     let streetNavigation = NSStackView()
     var pendingHandoff: PostflopHandoff?
+    private var startingRangeDrafts: [String: StartingRangePresetDraft] = [:]
     let flopSetup = NSStackView()
     var selectedFlop = [String]()
+    private var preparedLockRequest: PostflopInput?
     var solverControl = SolverControl()
     var resettingSolve = false
     var busy = false
@@ -456,19 +564,19 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let tableSize = NSPopUpButton()
     let stakesPicker = NSPopUpButton()
     let stopNowButton = NSButton(title: "Stop now", target: nil, action: nil)
-    let resetButton = NSButton(title: "Edit range", target: nil, action: nil)
+    let resetButton = NSButton(title: "Use range", target: nil, action: nil)
     let discardRangeButton=NSButton(title: "Discard changes",target: nil,action: nil)
-    let loadedRangeLabel = NSTextField(labelWithString: "")
     var rangeStore: PreflopRangeStore?
     var rangeStoreError: Error?
 
-    let tableOptions = NSStackView()
     let historyPanel = NSStackView()
-    let historySeparator = NSBox()
     let historyScroll = ActionHistoryScrollView()
     var historyStrip: ActionHistoryStrip { historyScroll.strip }
-    let toolbarSpacer = NSView()
     let status = NSTextField(labelWithString: "")
+    let seats = NSStackView()
+    let seatTile = SeatTile()
+    let opponentSeatTile = SeatTile()
+    let potAmount = NSTextField(labelWithString: "")
     let solveActivity=NSStackView()
     let solveSpinner=NSProgressIndicator()
     let elapsedSolve=NSTextField(labelWithString: "0:00")
@@ -476,6 +584,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let boardCards = NSStackView()
     let detail = NSTextField(wrappingLabelWithString: "")
     let selectedMix = FrequencyView()
+    let lockHandButton = NSButton(), unlockHandButton = NSButton()
+    let lockControls = NSStackView()
     let comboDetails = NSStackView()
     var suitCombosExpanded = false
     let rangeMix = FrequencyView()
@@ -485,6 +595,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let betSizePicker = NSStackView()
     var betSizeButtons = [NSButton]()
     let storageBudget = NSTextField(string: "")
+    let lowMemoryButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private(set) var lowMemoryEnabled: Bool {
+        didSet { lowMemoryButton.state = lowMemoryEnabled ? .on : .off }
+    }
     let raiseLimitPicker = NSPopUpButton()
     var selectedBoard = [String]()
     let boardButton = NSButton(title: "Choose board…", target: nil, action: nil)
@@ -499,6 +613,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var actionKeys = [String]()
     init(root: URL, spots: [Spot], initial: Spot?, remainder: String, raiseBB: String?, postflop: Postflop? = nil, solveCache: SolveCache = SolveCache(), studyStore: HandStudyStore = HandStudyStore()) {
         self.solveCache = solveCache; self.studyStore = studyStore
+        lowMemoryEnabled = postflop?.input.lowMemory ?? usesCompactRiver(launchSolverOptions)
         self.root = root; self.initial = initial; self.remainder = remainder; self.raiseBB = raiseBB; self.postflop = postflop
     }
     func label(_ text: String, size: CGFloat = 13, bold: Bool = false) -> NSTextField {
@@ -506,108 +621,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         field.font = .systemFont(ofSize: size, weight: bold ? .semibold : .regular); return field
     }
     func row(_ views: [NSView]) -> NSStackView { let row = NSStackView(views: views); row.spacing = 10; return row }
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
-        let menu = NSMenu(), appItem = NSMenuItem(), appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Quit Sui", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = appMenu; menu.addItem(appItem)
-        let editItem=NSMenuItem(), editMenu=NSMenu(title: "Edit")
-        for (title,selector,key) in [("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")] {
-            editMenu.addItem(withTitle: title,action: Selector(selector),keyEquivalent: key)
-        }
-        let commandMenus = commands.menus()
-        for (index,item) in commands.editMenuItems().enumerated() { editMenu.insertItem(item, at: index) }
-        editMenu.insertItem(.separator(), at: 2)
-        menu.addItem(commandMenus[0])
-        editItem.submenu=editMenu; menu.addItem(editItem)
-        for item in commandMenus.dropFirst() { menu.addItem(item) }
-        NSApp.mainMenu=menu
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 900), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.delegate = self
-        window.title = "Sui"; window.minSize = NSSize(width: 1100, height: 850)
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = SuiStyle.background
-        window.titlebarSeparatorStyle = .none
-        let content = window.contentView!
-        mode.addItems(withTitles: ["Preflop", "Postflop"]); mode.target = self; mode.action = #selector(changeMode)
-        for count in stride(from: 9, through: 2, by: -1) {
-            tableSize.addItem(withTitle: count == 2 ? "Heads-up (2)" : "\(count) players")
-            tableSize.lastItem?.tag = count
-        }
-        tableSize.selectItem(withTag: 6); tableSize.target = self; tableSize.action = #selector(resetHand)
-        stakesPicker.addItems(withTitles: ["NL50", "NL500", "Unraked"])
-        stakesPicker.target = self; stakesPicker.action = #selector(resetHand)
-        stakesPicker.autoenablesItems = false
-        do { rangeStore=try PreflopRangeStore() } catch { rangeStoreError=error }
-        commands.bind(resetButton, to: .rangeEdit)
-        commands.bind(discardRangeButton, to: .rangeDiscard)
-        discardRangeButton.isHidden=true
-        for view in [mode, tableSize] { tableOptions.addArrangedSubview(view) }
-        tableOptions.spacing = 10
-        historyScroll.drawsBackground = false; historyScroll.hasHorizontalScroller = true
-        historyScroll.autohidesScrollers = true; historyScroll.scrollerStyle = .overlay
-        historyScroll.documentView = historyStrip
-        historyScroll.heightAnchor.constraint(equalToConstant: 74).isActive = true
-        historyPanel.orientation = .vertical; historyPanel.alignment = .leading; historyPanel.spacing = 4
-        historyPanel.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
-        historyPanel.wantsLayer = true; historyPanel.layer?.cornerRadius = 8
-        historyPanel.layer?.backgroundColor = SuiStyle.panel.cgColor
-        historyPanel.layer?.borderWidth = 1; historyPanel.layer?.borderColor = SuiStyle.rule.cgColor
-        historyPanel.addArrangedSubview(streetNavigation)
-        historyPanel.addArrangedSubview(historyScroll)
-        historyStrip.onFirstAction = { [weak self] in self?.resetHand() }
-        historyStrip.onAction = { [weak self] index in self?.rewindAction(index) }
-        historyStrip.onStreet = { [weak self] name in
-            let street = ["Preflop": 0, "Flop": 3, "Turn": 4, "River": 5][name]
-            if let street = street { self?.rewind(to: street) }
-        }
-        historyScroll.widthAnchor.constraint(equalTo: historyPanel.widthAnchor, constant: -20).isActive = true
-        historyPanel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        historySeparator.boxType = .separator
-        historySeparator.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        historySeparator.heightAnchor.constraint(equalToConstant: 84).isActive = true
-        toolbarSpacer.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        commands.bind(stopNowButton, to: .solverStop)
-        stopNowButton.isHidden = true
-        status.maximumNumberOfLines = 2
-        let toolbar = HistoryToolbar(views: [tableOptions, loadedRangeLabel, resetButton, loadRangesButton, discardRangeButton, stopNowButton, toolbarSpacer],history: historyPanel,spacer: toolbarSpacer)
-        resetButton.widthAnchor.constraint(equalToConstant: 96).isActive = true
-        stopNowButton.widthAnchor.constraint(equalToConstant: 96).isActive = true
-        historyPanel.widthAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive=true
-        historyPanel.isHidden = true; historySeparator.isHidden = true
-        commands.bind(boardButton, to: .chooseBoard)
-        pot.widthAnchor.constraint(equalToConstant: 65).isActive = true; stack.widthAnchor.constraint(equalToConstant: 65).isActive = true
-        ip.placeholderString = "AA,AKs or a range-file path"; oop.placeholderString = "AA,AKs or a range-file path"
-        for field in [ip, oop] { field.widthAnchor.constraint(equalToConstant: 550).isActive = true }
-        setup.orientation = .vertical; setup.alignment = .leading; setup.spacing = 12
-        setup.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        SuiStyle.surface(setup)
-        setup.addArrangedSubview(row([label("Board"), boardButton, label("Pot (BB)"), pot, label("Effective stack (BB)"), stack]))
-        let oopLabel = label("OOP range", size: 12); oopLabel.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        let ipLabel = label("IP range", size: 12); ipLabel.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        setup.addArrangedSubview(row([oopLabel, oop, NSButton(title: "File…", target: self, action: #selector(chooseOOP))]))
-        setup.addArrangedSubview(row([ipLabel, ip, NSButton(title: "File…", target: self, action: #selector(chooseIP))]))
-        let solveButton = NSButton(); commands.bind(solveButton, to: .solverStart)
-        solveButton.bezelStyle = .rounded; solveButton.bezelColor = SuiStyle.accent
-        setup.addArrangedSubview(solveButton)
-        flopSetup.spacing = 10; flopSetup.alignment = .centerY
-        let chooseFlopButton = NSButton(); commands.bind(chooseFlopButton, to: .chooseFlop)
-        flopSetup.addArrangedSubview(chooseFlopButton)
-        flopSetup.isHidden = true
-        status.font = .systemFont(ofSize: 18, weight: .medium)
-        // Written for Sui by us: keep card tiles beside the pot and acting seat.
-        boardCards.orientation = .horizontal; boardCards.spacing = 3; boardCards.isHidden = true
-        solveSpinner.style = .spinning; solveSpinner.controlSize = .small
-        solveSpinner.isDisplayedWhenStopped=false
-        solveSpinner.widthAnchor.constraint(equalToConstant: 16).isActive=true
-        solveSpinner.heightAnchor.constraint(equalToConstant: 16).isActive=true
-        elapsedSolve.font = .monospacedDigitSystemFont(ofSize: 12,weight: .regular)
-        elapsedSolve.textColor = .secondaryLabelColor
-        elapsedSolve.setAccessibilityLabel("Elapsed solve time")
-        solveActivity.addArrangedSubview(solveSpinner); solveActivity.addArrangedSubview(elapsedSolve)
-        solveActivity.spacing=7; solveActivity.isHidden=true
-        commands.bind(savedSolvesButton, to: .solveLoad)
-        let statusRow = row([boardCards, status, solveActivity])
+    func configureSolverSettings() {
         // Written for Sui by us: choose any number of sizes before the next solve.
         betSizePicker.orientation = .vertical; betSizePicker.alignment = .leading; betSizePicker.spacing = 12
         betSizePicker.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
@@ -630,6 +644,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         storageBudget.toolTip = "Estimated RAM for solver strategy arrays, not disk space. Total RAM use can be higher."
         limitsRow.addArrangedSubview(label("RAM budget (GiB)", size: 12))
         limitsRow.addArrangedSubview(storageBudget)
+        commands.bindToggle(lowMemoryButton, to: .lowMemory) { [weak self] in self?.lowMemoryEnabled == true }
+        lowMemoryButton.toolTip = "Compress future river averages to save RAM. EVs and convergence can change slightly. The selected river uses full precision."
+        limitsRow.addArrangedSubview(lowMemoryButton)
         raiseLimitPicker.addItems(withTitles: ["0", "1", "2"])
         let savedRaises = UserDefaults.standard.object(forKey: "solverRaiseLimit") as? Int ?? 2
         let initialRaises = postflop?.raiseLimit ?? savedRaises
@@ -637,19 +654,106 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         raiseLimitPicker.toolTip = "Maximum raises per street after the opening bet. At 2: bet → raise → reraise, then call or fold. Applies to every modeled street."
         limitsRow.addArrangedSubview(label("Re-raises / street", size: 12))
         limitsRow.addArrangedSubview(raiseLimitPicker)
-        let wordmark = label("sui", size: 26, bold: true)
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        let menu = NSMenu(), appItem = NSMenuItem(), appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit Sui", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu; menu.addItem(appItem)
+        let editItem=NSMenuItem(), editMenu=NSMenu(title: "Edit")
+        for (title,selector,key) in [("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")] {
+            editMenu.addItem(withTitle: title,action: Selector(selector),keyEquivalent: key)
+        }
+        let commandMenus = commands.menus()
+        for (index,item) in commands.editMenuItems().enumerated() { editMenu.insertItem(item, at: index) }
+        editMenu.insertItem(.separator(), at: 2)
+        menu.addItem(commandMenus[0])
+        editItem.submenu=editMenu; menu.addItem(editItem)
+        for item in commandMenus.dropFirst() { menu.addItem(item) }
+        NSApp.mainMenu=menu
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 900), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.delegate = self
+        window.title = "Sui"; window.titleVisibility = .hidden; window.minSize = NSSize(width: 1100, height: 850)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = SuiStyle.background
+        window.titlebarSeparatorStyle = .none
+        let content = window.contentView!
+        mode.addItems(withTitles: ["Preflop", "Postflop"]); mode.target = self; mode.action = #selector(changeMode)
+        for count in stride(from: 9, through: 2, by: -1) {
+            tableSize.addItem(withTitle: count == 2 ? "Heads-up (2)" : "\(count) players")
+            tableSize.lastItem?.tag = count
+        }
+        tableSize.selectItem(withTag: 6); tableSize.target = self; tableSize.action = #selector(changeTableSize)
+        stakesPicker.addItems(withTitles: ["NL50", "NL500", "Unraked"])
+        stakesPicker.target = self; stakesPicker.action = #selector(changeTableSize)
+        stakesPicker.autoenablesItems = false
+        do { rangeStore=try PreflopRangeStore() } catch { rangeStoreError=error }
+        commands.bind(resetButton, to: .rangeUse)
+        commands.bind(discardRangeButton, to: .rangeDiscard)
+        discardRangeButton.isHidden=true
+        configureHistory()
+        commands.bind(stopNowButton, to: .solverStop)
+        stopNowButton.isHidden = true
+        status.maximumNumberOfLines = 2
+        setup.orientation = .vertical; setup.alignment = .leading; setup.spacing = 12
+        setup.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        SuiStyle.surface(setup)
+        commands.bind(boardButton, to: .chooseBoard)
+        setup.addArrangedSubview(row([label("Board"), boardButton, label("Pot (BB)"), pot, label("Effective stack (BB)"), stack]))
+        let oopLabel = label("OOP range", size: 12); oopLabel.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        let ipLabel = label("IP range", size: 12); ipLabel.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        setup.addArrangedSubview(row([oopLabel, oop, NSButton(title: "File…", target: self, action: #selector(chooseOOP))]))
+        setup.addArrangedSubview(row([ipLabel, ip, NSButton(title: "File…", target: self, action: #selector(chooseIP))]))
+        let solveButton = NSButton(); commands.bind(solveButton, to: .solverStart)
+        solveButton.bezelStyle = .rounded; solveButton.bezelColor = SuiStyle.accent
+        let setupLocks = NSButton(); commands.bind(setupLocks, to: .prepareLocks)
+        setup.addArrangedSubview(row([solveButton, setupLocks]))
+        flopSetup.spacing = 10; flopSetup.alignment = .centerY
+        let chooseFlopButton = NSButton(); commands.bind(chooseFlopButton, to: .chooseFlop)
+        flopSetup.addArrangedSubview(chooseFlopButton)
+        let flopLocks = NSButton(); commands.bind(flopLocks, to: .prepareLocks)
+        flopSetup.addArrangedSubview(flopLocks)
+        flopSetup.isHidden = true
+        status.font = .systemFont(ofSize: 18, weight: .medium)
+        // Written for Sui by us: keep card tiles beside the pot and acting seat.
+        boardCards.orientation = .horizontal; boardCards.spacing = 3; boardCards.isHidden = true
+        solveSpinner.style = .spinning; solveSpinner.controlSize = .small
+        solveSpinner.isDisplayedWhenStopped=false
+        solveSpinner.widthAnchor.constraint(equalToConstant: 16).isActive=true
+        solveSpinner.heightAnchor.constraint(equalToConstant: 16).isActive=true
+        elapsedSolve.font = .monospacedDigitSystemFont(ofSize: 12,weight: .regular)
+        elapsedSolve.textColor = .secondaryLabelColor
+        elapsedSolve.setAccessibilityLabel("Elapsed solve time")
+        solveActivity.addArrangedSubview(solveSpinner); solveActivity.addArrangedSubview(elapsedSolve)
+        solveActivity.spacing=7; solveActivity.isHidden=true
+        commands.bind(savedSolvesButton, to: .solveLoad)
+        potAmount.font = SeatTile.font
+        seats.addArrangedSubview(seatTile)
+        seats.addArrangedSubview(opponentSeatTile)
+        seats.spacing = 4; seats.alignment = .centerY
+        for tile in [seatTile, opponentSeatTile] {
+            tile.widthAnchor.constraint(equalToConstant: SeatTile.size.width).isActive = true
+            tile.heightAnchor.constraint(equalToConstant: SeatTile.size.height).isActive = true
+        }
+        let statusRow = row([boardCards, seats, potAmount, status, solveActivity])
+        statusRow.alignment = .centerY
+        showHandStatus()
+        configureSolverSettings()
         rakePicker.selectedSegment = 0; rakePicker.target = self; rakePicker.action = #selector(changeRake)
-        rakePicker.toolTip = "NL50/NL500 select imported chart presets. Unraked uses manual ranges; no bundled unraked GTO charts. Postflop solver: no rake."
-        commands.bind(loadRangesButton, to: .rangeLoad)
-        saveRangeButton.isHidden = true; loadRangesButton.isHidden = true
+        rakePicker.toolTip = "NL50/NL500 select imported chart presets. Unraked uses manual ranges."
+        configureGamePopover()
+        commands.bind(gameButton, to: .gameOptions)
+        rangeButton.target = self; rangeButton.action = #selector(showRangeMenu)
         commands.bind(saveRangeButton, to: .rangeSave)
         commands.bind(saveStudyButton, to: .solveSave)
-        let masthead = row([wordmark, label("Rake", size: 12), rakePicker, saveRangeButton, NSView(), saveStudyButton, savedSolvesButton])
-        masthead.arrangedSubviews[4].setContentHuggingPriority(.init(1), for: .horizontal)
-        let header = NSStackView(views: [masthead, toolbar, historyPanel, setup, betSizePicker, statusRow, flopSetup]); header.orientation = .vertical; header.alignment = .leading; header.spacing = 16
+        let spacer = NSView()
+        let masthead = row([gameButton, rangeButton, resetButton, saveRangeButton, discardRangeButton,
+                            stopNowButton, spacer, saveStudyButton, savedSolvesButton])
+        masthead.alignment = .centerY
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let header = NSStackView(views: [masthead, historyPanel, setup, betSizePicker, statusRow, flopSetup]); header.orientation = .vertical; header.alignment = .leading; header.spacing = 16
         masthead.widthAnchor.constraint(equalTo: header.widthAnchor).isActive = true
         historyPanel.widthAnchor.constraint(equalTo: header.widthAnchor).isActive = true
-        toolbar.widthAnchor.constraint(equalTo: header.widthAnchor).isActive = true
         legend.orientation = .vertical; legend.alignment = .leading; legend.spacing = 6
         detail.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
         source.font = .systemFont(ofSize: 11); source.textColor = .secondaryLabelColor
@@ -665,7 +769,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
             for view in views { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
             return stack
         }
-        inspectorSections = [section("ACTIONS", views: [legend]), section("RANGE", views: [rangeMix]), section("SELECTED HAND", views: [selectedMix, comboDetails])]
+        lockControls.addArrangedSubview(lockHandButton)
+        lockControls.addArrangedSubview(unlockHandButton)
+        lockControls.isHidden = true
+        inspectorSections = [section("ACTIONS", views: [legend]), section("RANGE", views: [rangeMix]), section("SELECTED HAND", views: [selectedMix, lockControls, comboDetails])]
         let sidebar = SidebarStack(views: inspectorSections + [detail, source])
         sidebar.orientation = .vertical; sidebar.alignment = .leading; sidebar.spacing = 28
         sidebar.edgeInsets = NSEdgeInsets(top: 22, left: 20, bottom: 22, right: 20)
@@ -708,37 +815,72 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         else if let initial = initial {
             betSizePicker.isHidden = true
             setup.isHidden = true
+            showHistory([])
             stakesPicker.selectItem(at: 1); rakePicker.selectedSegment = 1
-            do { show(try chart(initial, remainder: remainder, raiseBB: raiseBB), clickable: false); status.stringValue = "\(initial.position) · Chart preview" }
+            do {
+                show(try chart(initial, remainder: remainder, raiseBB: raiseBB), clickable: false)
+                showHandStatus(seat: initial.position, message: "Chart preview")
+            }
             catch { showError(error) }
         } else { changeMode() }
         window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
-    func showHistory(_ actions: [HandHistoryAction]) {
-        refreshRangePicker()
-        tableSize.isHidden = mode.indexOfSelectedItem == 1
-        stakesPicker.isHidden = mode.indexOfSelectedItem == 1
-        tableOptions.isHidden = busy || postflop != nil || pendingHandoff != nil || !(preflop?.history.isEmpty ?? true)
-        for view in streetNavigation.arrangedSubviews { streetNavigation.removeArrangedSubview(view); view.removeFromSuperview() }
-        if !streetSolves.entries.isEmpty || !actions.isEmpty {
-            if actions.isEmpty {
-                let start=NSButton(); commands.bind(start, to: .handReset, title: "Start")
-                start.isEnabled = !busy && preflop?.isEditingRange != true; start.toolTip="Return to the first preflop decision; retain completed solves"
-                streetNavigation.addArrangedSubview(start)
-            }
-            for (title, street) in [("Preflop", 0), ("Flop", 3), ("Turn", 4), ("River", 5)] where (street == 0 && (preflop?.finished == true || streetSolves.entries[3] != nil)) || streetSolves.entries[street] != nil {
-                let button = NSButton(title: title, target: self, action: #selector(rewindStreet(_:)))
-                let id: SuiCommandID = street == 0 ? .historyPreflop : (street == 3 ? .historyFlop : (street == 4 ? .historyTurn : .historyRiver))
-                commands.bind(button, to: id)
-                button.tag = street; streetNavigation.addArrangedSubview(button)
+    private func configureGamePopover() {
+        let controller = NSViewController()
+        let controls = row([rakePicker, tableSize, mode])
+        controls.alignment = .centerY
+        controls.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        controller.view = controls
+        gamePopover.contentViewController = controller
+        gamePopover.contentSize = controls.fittingSize
+        gamePopover.behavior = .transient
+    }
+    private func showGameOptions() {
+        if gamePopover.isShown { gamePopover.close() }
+        else { gamePopover.show(relativeTo: gameButton.bounds, of: gameButton, preferredEdge: .minY) }
+    }
+    var rangeMenuCommands: [SuiCommandID] {
+        guard preflop?.isEditingRange != true else { return [] }
+        return [.rangeLoad, .rangeEdit] + (commandEnabled(.rangeSave) ? [.rangeSave] : [])
+    }
+    @objc private func showRangeMenu() {
+        guard !rangeButton.isHidden, rangeButton.isEnabled, !hasCommandModal, !resolvingRangeExit else { return }
+        commands.popup(rangeMenuCommands, from: rangeButton)
+    }
+    private static let streetCommands: [(count: Int, id: SuiCommandID)] = [
+        (0, .historyPreflop), (3, .historyFlop), (4, .historyTurn), (5, .historyRiver)
+    ]
+    private lazy var streetButtons: [NSButton] = Self.streetCommands.map { street in
+        let button = NSButton()
+        commands.bind(button, to: street.id)
+        button.tag = street.count
+        return button
+    }
+    func configureHistory() {
+        historyScroll.heightAnchor.constraint(equalToConstant: ActionHistoryStrip.height).isActive = true
+        historyPanel.orientation = .vertical; historyPanel.alignment = .leading; historyPanel.spacing = 4
+        historyPanel.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
+        historyPanel.wantsLayer = true; historyPanel.layer?.cornerRadius = 8
+        historyPanel.layer?.backgroundColor = SuiStyle.panel.cgColor
+        historyPanel.layer?.borderWidth = 1; historyPanel.layer?.borderColor = SuiStyle.rule.cgColor
+        historyPanel.addArrangedSubview(streetNavigation)
+        historyPanel.addArrangedSubview(historyScroll)
+        historyStrip.onAction = { [weak self] index in self?.rewindAction(index) }
+        historyStrip.onStreet = { [weak self] name in
+            if let id = Self.streetCommands.first(where: { SuiCommands.definition($0.id).title == name })?.id {
+                self?.commands.execute(id)
             }
         }
-        streetNavigation.isHidden=streetNavigation.arrangedSubviews.isEmpty
-        historyScroll.isHidden=actions.isEmpty
-        let visible = !actions.isEmpty || !streetSolves.entries.isEmpty
-        historyPanel.isHidden = !visible
-        historySeparator.isHidden = !visible
-        toolbarSpacer.isHidden = false
+        historyScroll.widthAnchor.constraint(equalTo: historyPanel.widthAnchor, constant: -20).isActive = true
+        historyPanel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        for button in streetButtons { streetNavigation.addArrangedSubview(button) }
+    }
+    func showHistory(_ actions: [HandHistoryAction]) {
+        refreshRangePicker()
+        for button in streetButtons {
+            button.isHidden = button.tag != 0 && streetSolves.entries[button.tag] == nil
+            SuiCommands.refreshButtons(in: button)
+        }
         historyScroll.show(actions)
         window.contentView?.layoutSubtreeIfNeeded()
     }
@@ -754,6 +896,26 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         boardCards.isHidden = cards.isEmpty
     }
+    private func bbText(_ amount: Double) -> String {
+        amount.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)) + " BB"
+    }
+
+    func showHandStatus(seat: String? = nil, opponent: String? = nil, pot: Double? = nil, message: String = "") {
+        seatTile.show(seat, acting: opponent == nil && pot != nil)
+        opponentSeatTile.show(opponent)
+        seats.isHidden = seatTile.isHidden && opponentSeatTile.isHidden
+        potAmount.stringValue = pot.map(bbText) ?? ""
+        potAmount.isHidden = pot == nil
+        potAmount.setAccessibilityLabel(pot == nil ? "" : "Pot " + potAmount.stringValue)
+        status.stringValue = message
+        status.isHidden = message.isEmpty
+    }
+
+    private func showHandoffStatus(_ handoff: PostflopHandoff) {
+        showHandStatus(seat: handoff.oopSeat, opponent: handoff.ipSeat, pot: handoff.pot,
+                       message: "Stack " + bbText(handoff.stack))
+    }
+
     func clear() {
         inspector.layer?.backgroundColor = NSColor.clear.cgColor
         inspector.layer?.borderWidth = 0
@@ -784,42 +946,57 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         source.isHidden = text.isEmpty
     }
     func showError(_ error: Error) { clear(); setSource(String(describing: error)) }
-    @objc func resetHand() {
-        if preflop?.isEditingRange == true {
-            let selectedTable = tableSize.selectedItem?.tag
-            if let count = preflop?.players { tableSize.selectItem(withTag: count) }
-            resolveRangeEdits { [weak self] allowed in
-                guard let self = self, allowed else { return }
-                if let count = selectedTable { self.tableSize.selectItem(withTag: count) }
-                self.resetHand()
+    private func requestCancelRun() {
+        guard busy, !resolvingSolveExit, !resettingSolve else { return }
+        if grid.isPreview, grid.chart?.actions.isEmpty == false {
+            resolveSolveExit { [weak self] allowed in
+                if allowed, self?.busy == true { self?.cancelRun() }
             }
-            return
+        } else { cancelRun() }
+    }
+    @objc func changeTableSize() {
+        gamePopover.close()
+        guard !busy else { return }
+        let requested = tableSize.selectedItem?.tag
+        if let current = preflop?.players ?? activeStudy?.players { tableSize.selectItem(withTag: current) }
+        resolveRangeEdits { [weak self] allowed in
+            guard let self, allowed else { return }
+            self.retainSolve()
+            if let requested { self.tableSize.selectItem(withTag: requested) }
+            self.startNewHand()
         }
-        if busy {
-            resettingSolve = true
-            resetButton.title = "Cancelling…"
-            resetButton.isEnabled = false
-            stopNowButton.isEnabled = false
-            status.stringValue = "Stopping solver…"
-            solverControl.cancel()
-            return
-        }
+    }
+    private func cancelRun() {
+        resettingSolve = true
+        resetButton.title = "Cancelling…"
+        resetButton.isEnabled = false
+        stopNowButton.isEnabled = false
+        status.stringValue = "Stopping solver…"
+        solverControl.cancel()
+    }
+    private func startNewHand() {
         mode.selectItem(at: 0)
         selectedFlop = []; selectedBoard = []; boardButton.title = "Choose board…"
-        changeMode()
+        applyMode()
     }
     @objc func changeMode() {
+        gamePopover.close()
         guard !busy else { return }
+        let requested = mode.indexOfSelectedItem
         if preflop?.isEditingRange == true {
-            let requested = mode.indexOfSelectedItem; mode.selectItem(at: 0)
-            resolveRangeEdits { [weak self] allowed in
-                guard let self = self, allowed else { return }
-                self.mode.selectItem(at: requested); self.changeMode()
-            }
-            return
+            mode.selectItem(at: postflop != nil || pendingHandoff != nil || !setup.isHidden && preflop == nil ? 1 : 0)
         }
+        resolveRangeEdits { [weak self] allowed in
+            guard let self, allowed else { return }
+            self.mode.selectItem(at: requested)
+            self.applyMode()
+        }
+    }
+    private func applyMode() {
+        retainSolve()
+        if retainedSolve == nil { activeStudy = nil; solveChanged = false }
         defer { if let content = window?.contentView { SuiCommands.refreshButtons(in: content) } }
-        activeStudy = nil; rangeEditHistory.removeAll()
+        rangeEditHistory.removeAll(); startingRangeDrafts.removeAll(); preparedLockRequest = nil
         let profiles=preflop?.rangeProfiles ?? [:]
         suitCombosExpanded = false
         // Written for Sui by us: clear the previous board when starting a new flow.
@@ -835,19 +1012,19 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if players != 6 && stakesPicker.indexOfSelectedItem == 1 { stakesPicker.selectItem(at: 0) }
             let stakes = stakesPicker.titleOfSelectedItem ?? "NL50"
             do {
-                let library = stakes == "NL500" ? root : root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("preflop")
-                preflop = try Preflop(root: library, players: players, stakes: stakes)
+                preflop = try preflopLibrary(players, stakes: stakes)
                 preflop?.rangeProfiles=profiles.filter { $0.value.scope.players==players && $0.value.scope.stakes==stakes }
                 renderPreflop()
             }
-            catch { status.stringValue = "Preflop"; showError(error) }
-        } else { status.stringValue = "Postflop · Heads-up · No rake" }
+            catch { showHandStatus(message: "Preflop"); showError(error) }
+        } else { showHandStatus(message: "Postflop · Heads-up · No rake") }
     }
     func renderPreflop() {
         defer { if let content = window?.contentView { SuiCommands.refreshButtons(in: content) } }
         guard let preflop = preflop else { return }
         showHistory(preflop.actionHistory)
-        status.stringValue = preflop.message
+        if let ending = preflop.ending { showHandStatus(message: ending) }
+        else { showHandStatus(seat: preflop.finished ? nil : preflop.actor, pot: preflop.pot) }
         do {
             if let current = try preflop.currentChart() { show(current); actionKeys = current.actions }
             else {
@@ -857,8 +1034,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 pendingHandoff = handoff
                 mode.selectItem(at: 1); betSizePicker.isHidden = false; setup.isHidden = true; flopSetup.isHidden = false
                 selectedFlop = []
-                status.stringValue = "Postflop · \(handoff.oopSeat) vs \(handoff.ipSeat) · Pot \(String(format: "%.2f", handoff.pot)) BB · Stack \(String(format: "%.2f", handoff.stack)) BB"
+                showHandoffStatus(handoff)
                 flopSetup.toolTip = "No rake"
+                refreshRangePicker()
             }
         } catch { showError(error) }
     }
@@ -869,13 +1047,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showHistory(postflop.actionHistory)
         betSizePicker.isHidden = !postflop.needsCard
         showBoard(postflop.board)
-        status.stringValue = "Pot \(String(format: "%.2f", postflop.pot)) BB · \(postflop.actor)"
+        let actor = postflop.node.decision != nil ? postflop.actor : nil
+        showHandStatus(seat: actor, pot: postflop.pot, message: postflop.input.isLocked ? "Node locked" : "")
         do {
-            if let ending = postflop.ending { clear(); status.stringValue = ending; return }
+            if let ending = postflop.ending { clear(); showHandStatus(message: ending); return }
             if postflop.needsCard {
                 guard !postflop.nextCards.isEmpty else {
                     betSizePicker.isHidden = true
-                    clear(); status.stringValue = "No hands reach this line"
+                    clear(); showHandStatus(pot: postflop.pot, message: "No hands reach this line")
                     return
                 }
                 clear()
@@ -893,16 +1072,31 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try persistStudy()
         } catch { showError(error) }
     }
-    @objc func chooseBoard() {
+    func flopPicker(handoff: PostflopHandoff?) -> CardPicker {
+        let ipRange = handoff?.ipRange ?? (try? PostflopInput.readRange(ip.stringValue))
+        let oopRange = handoff?.oopRange ?? (try? PostflopInput.readRange(oop.stringValue))
+        let ipCombos = ipRange.flatMap { try? expandRange($0, board: []) }
+        let oopCombos = oopRange.flatMap { try? expandRange($0, board: []) }
+        return CardPicker(title: handoff == nil ? "Choose board" : "Choose flop",
+                                selected: handoff == nil ? selectedBoard : selectedFlop,
+                                used: [], minimum: 3, maximum: handoff == nil ? 5 : 3) { board in
+            // Standalone setup also supports picking a board before entering ranges.
+            guard let ipCombos, let oopCombos else { return true }
+            let blocked = Set(board)
+            return hasCompatibleHands(ipCombos.filter { blocked.isDisjoint(with: comboCards($0.key)) },
+                                      oopCombos.filter { blocked.isDisjoint(with: comboCards($0.key)) })
+        }
+    }
+    func chooseBoard() {
         guard !busy else { return }
-        CardPicker(title: "Choose board", selected: selectedBoard, used: [], minimum: 3, maximum: 5).present(on: window) { [weak self] cards in
+        flopPicker(handoff: nil).present(on: window) { [weak self] cards in
             self?.selectedBoard = cards
             self?.boardButton.title = cards.map(cardDisplay).joined(separator: " ")
         }
     }
-    @objc func chooseFlop() {
-        guard !busy, pendingHandoff != nil else { return }
-        CardPicker(title: "Choose flop", selected: selectedFlop, used: [], minimum: 3, maximum: 3).present(on: window) { [weak self] cards in
+    func chooseFlop() {
+        guard !busy, let handoff = pendingHandoff else { return }
+        flopPicker(handoff: handoff).present(on: window) { [weak self] cards in
             self?.selectedFlop = cards; self?.continueToFlop()
         }
     }
@@ -920,6 +1114,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func updateDetail() {
         guard let current = grid.chart, let values = current.frequencies[grid.selected] else { return }
+        let locked = postflop?.lock(for: grid.selected) != nil
+        commands.bind(lockHandButton, to: .lockHand, title: locked ? "Edit lock…" : "Lock hand…")
+        commands.bind(unlockHandButton, to: .unlockHand, title: "Unlock")
+        unlockHandButton.isHidden = !locked
+        lockControls.isHidden = postflop == nil || (!locked && !lockHandButton.isEnabled)
         selectedMix.suitsExpanded = suitCombosExpanded
         selectedMix.show(actions: current.actions, frequencies: values, hand: grid.selected)
         comboDetails.isHidden = !suitCombosExpanded
@@ -956,33 +1155,112 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func startSolve() {
         guard !busy else { return }
         do {
-            let input = try PostflopInput(board: selectedBoard.joined(separator: ","), pot: pot.stringValue, stack: stack.stringValue, ip: ip.stringValue, oop: oop.stringValue)
-            try beginSolve(input)
+            try beginSolve(standaloneInput())
         } catch { showError(error) }
     }
-    func beginSolve(_ requestedInput: PostflopInput, handoff: PostflopHandoff? = nil, nextStreet: Bool = false, retryBudgetGiB: Double? = nil) throws {
+    private func standaloneInput() throws -> PostflopInput {
+        try PostflopInput(board: selectedBoard.joined(separator: ","), pot: pot.stringValue,
+                          stack: stack.stringValue, ip: ip.stringValue, oop: oop.stringValue)
+    }
+    private func prepareNodeLocks() {
+        if let handoff = pendingHandoff {
+            flopPicker(handoff: handoff).present(on: window) { [weak self] cards in
+                guard let self = self else { return }
+                self.selectedFlop = cards
+                do { try self.openLockSetup(handoff.input(flop: cards.joined(separator: ",")), handoff: handoff) }
+                catch { self.setSource(String(describing: error)) }
+            }
+        } else {
+            do { try openLockSetup(standaloneInput(), handoff: nil) }
+            catch { setSource(String(describing: error)) }
+        }
+    }
+    private func openLockSetup(_ request: PostflopInput, handoff: PostflopHandoff?) throws {
+        guard let home = defaultSolver(), let content = window.contentView else {
+            throw Failure("Bundled solver missing. Rebuild Sui.")
+        }
+        let input = try configuredInput(request)
+        var previous = preparedLockRequest
+        previous?.nodeLocks = nil
+        let locks = previous?.script() == input.script() && previous?.actionHistory == input.actionHistory ? preparedLockRequest?.nodeLocks ?? [] : []
+        let editor = try NodeLockSetupEditor(input: input, home: home, locks: locks) { [weak self] locks in
+            guard let self = self else { return }
+            var request = input
+            request.nodeLocks = locks
+            try self.beginSolve(request, handoff: handoff, preparingLocks: true)
+            self.preparedLockRequest = request
+        }
+        editor.present(in: content)
+    }
+    private func configuredInput(_ request: PostflopInput) throws -> PostflopInput {
+        var input = request
+        input.raiseLimit = raiseLimitPicker.indexOfSelectedItem
+        input.betSizes = betSizeButtons.filter { $0.state == .on }.map { PostflopBetSize.allCases[$0.tag] }
+        guard !input.betSizes.isEmpty else { throw Failure("Select at least one bet size before solving.") }
+        guard let budget = Double(storageBudget.stringValue), budget.isFinite, budget > 0, (budget * 1024).isFinite else {
+            throw Failure("Enter a positive RAM budget in GiB.")
+        }
+        input.storageBudgetGiB = budget
+        input.lowMemory = lowMemoryEnabled
+        return input
+    }
+    func editNodeLock(remove: Bool) {
+        guard let post = postflop, let content = window.contentView else { return }
+        let hand = grid.selected
+        do {
+            if remove {
+                try beginSolve(post.inputForLock(hand: hand, mix: nil), replacing: post)
+            } else if let mix = grid.chart?.frequencies[hand] {
+                let options = post.actions.enumerated().map { ($0.offset, post.label($0.element), true) }
+                let editor = RangeMixEditor(hand: hand, nodeLock: true, mix: post.lock(for: hand)?.mix ?? mix.map { $0 / mix.reduce(0, +) }, options: options) { [weak self] values in
+                    try self?.beginSolve(post.inputForLock(hand: hand, mix: values), replacing: post)
+                }
+                editor.present(in: content)
+            }
+        } catch { setSource(String(describing: error)) }
+    }
+    func beginSolve(_ requestedInput: PostflopInput, handoff: PostflopHandoff? = nil, nextStreet: Bool = false, retryBudgetGiB: Double? = nil, replacing previous: Postflop? = nil, preparingLocks: Bool = false) throws {
         var input = requestedInput
         if let retryBudget = retryBudgetGiB {
             input.storageBudgetGiB = retryBudget
-        } else {
-            input.raiseLimit = raiseLimitPicker.indexOfSelectedItem
-            input.betSizes = betSizeButtons.filter { $0.state == .on }.map { PostflopBetSize.allCases[$0.tag] }
-            guard let budget = Double(storageBudget.stringValue), budget.isFinite, budget > 0, (budget * 1024).isFinite else {
-                throw Failure("Enter a positive RAM budget in GiB.")
-            }
-            input.storageBudgetGiB = budget
+        } else if previous == nil && !preparingLocks {
+            input = try configuredInput(input)
         }
         guard !input.betSizes.isEmpty else { throw Failure("Select at least one bet size before solving.") }
         guard let home = defaultSolver() else { throw Failure("Bundled solver missing; rebuild Sui") }
-        // Reuse goes through the engine/data identity even within this session;
-        // a rebuilt solver must not accidentally reuse an older in-memory hit.
-        streetSolves.discardDifferentFlop(input)
+        let replacingRoot = previous == nil && !nextStreet && (retainedSolve != nil || !streetSolves.entries.isEmpty)
+        if retryBudgetGiB == nil && replacingRoot && needsSolveSave {
+            resolveSolveExit { [weak self] allowed in
+                guard let self, allowed else { return }
+                do { try self.startConfiguredSolve(input, home: home, handoff: handoff, nextStreet: false,
+                                                   previous: nil, preparingLocks: preparingLocks, replacingRoot: true) }
+                catch { self.setSource(String(describing: error)) }
+            }
+            return
+        }
+        try startConfiguredSolve(input, home: home, handoff: handoff, nextStreet: nextStreet,
+                                 previous: previous, preparingLocks: preparingLocks, replacingRoot: replacingRoot)
+    }
+    private func startConfiguredSolve(_ input: PostflopInput, home: URL, handoff: PostflopHandoff?,
+                                      nextStreet: Bool, previous: Postflop?, preparingLocks: Bool,
+                                      replacingRoot: Bool) throws {
         storageBudget.stringValue = String(format: "%.4g", input.storageBudgetGiB)
         UserDefaults.standard.set(input.storageBudgetGiB, forKey: "solverStorageBudgetGiB")
         UserDefaults.standard.set(input.raiseLimit, forKey: "solverRaiseLimit")
-        let parentStudyStreetID = nextStreet ? activeStudy?.streets.last(where: { $0.input.script() == postflop?.input.script() && $0.input.actionHistory == postflop?.input.actionHistory })?.id : nil
+        let currentSolveID = postflop.flatMap { UUID(uuidString: URL(fileURLWithPath: $0.resultPath).lastPathComponent) }
+        let currentStreet = try activeStudy?.activeLine().last {
+            $0.solveID == currentSolveID && $0.input.actionHistory == postflop?.input.actionHistory
+        }
+        let parentStudyStreetID: UUID?
+        let parentID: UUID?
+        if previous != nil {
+            parentStudyStreetID = currentStreet?.parentID
+            parentID = activeStudy?.streets.first { $0.id == parentStudyStreetID }?.solveID
+        } else {
+            parentStudyStreetID = nextStreet ? currentStreet?.id : nil
+            parentID = nextStreet ? currentSolveID : nil
+        }
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("sui-solves/" + UUID().uuidString)
-        let parentID=nextStreet ? postflop.flatMap { UUID(uuidString: URL(fileURLWithPath: $0.resultPath).lastPathComponent) } : nil
         betSizePicker.isHidden = true
         let control = SolverControl()
         solverControl = control
@@ -990,6 +1268,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         resetButton.title = "Cancel"
         resetButton.isHidden=false
         busy = true; mode.isEnabled = false; tableSize.isEnabled = false; stakesPicker.isEnabled = false; resetButton.isEnabled = true
+        refreshRangePicker()
         setup.isHidden = true; flopSetup.isHidden = true; clear()
         showHistory(input.actionHistory)
         sidebarScroll.isHidden = true; grid.alphaValue = 0.5
@@ -1001,7 +1280,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         elapsedSolve.stringValue="0:00"; solveActivity.isHidden=false; solveSpinner.startAnimation(nil)
         grid.chart = Chart(source: "", spot: Spot(id: "", position: input.oopSeat, actions: []), note: "", actions: [], frequencies: Dictionary(uniqueKeysWithValues: hands.map { ($0, [Double]()) }))
         progressTimer?.invalidate()
-        var lastPreviewDate: Date?
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             self.status.stringValue = solverProgress(at: output)
@@ -1009,18 +1287,16 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.elapsedSolve.stringValue=String(format: "%d:%02d",seconds/60,seconds%60)
             self.grid.pulse=(sin((ProcessInfo.processInfo.systemUptime-started)*Double.pi)+1)/2
             self.grid.needsDisplay=true
-            if let attributes = try? FileManager.default.attributesOfItem(atPath: output.appendingPathComponent("preview.json").path),
-               let date = attributes[.modificationDate] as? Date, date != lastPreviewDate,
-               let preview = try? Postflop(input: input, output: output, preview: true),
+            if let frame = control.takePreview(),
+               let preview = try? Postflop(input: input, output: output, preview: frame),
                let chart = try? preview.currentChart() {
-                lastPreviewDate = date
                 self.grid.chart = chart
             }
         }
         progressTimer = timer; RunLoop.main.add(timer, forMode: .common)
         // Written for Sui by us: keep the selected board visible during a solve.
         showBoard(input.board)
-        status.stringValue = "Iteration 0 / 200"
+        showHandStatus(pot: input.pot, message: "Iteration 0 / 200")
         setSource("")
         source.toolTip = "Log: \(output.path)/solver.log"
         DispatchQueue.global(qos: .userInitiated).async { [self] in
@@ -1050,9 +1326,17 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return (solved,false,notice)
             }
             DispatchQueue.main.async { [self] in
+                let pendingSave = saveAfterStop
+                saveAfterStop = nil
+                var canSaveResult = false
+                defer {
+                    if let pendingSave {
+                        if canSaveResult { presentStudySave(completion: pendingSave) }
+                        else { pendingSave(false) }
+                    }
+                }
                 betSizePicker.isHidden = false
                 stopNowButton.isHidden = true
-                resetButton.title = "Save range"
                 busy = false; mode.isEnabled = true; tableSize.isEnabled = true; stakesPicker.isEnabled = true; resetButton.isEnabled = true
                 refreshRangePicker()
                 progressTimer?.invalidate(); progressTimer = nil
@@ -1065,36 +1349,61 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 if resettingSolve {
                     resettingSolve = false
-                    resetHand()
+                    if previous != nil || nextStreet { renderPostflop() }
+                    else { restoreSetup(handoff) }
                     return
                 }
                 switch result {
                 case .success(let outcome):
+                    preparedLockRequest = nil
+                    if let previous = previous {
+                        do { try outcome.solved.replay(previous.actionHistory) }
+                        catch { renderPostflop(); setSource(String(describing: error)); return }
+                    }
                     let savedOutput=URL(fileURLWithPath: outcome.solved.resultPath)
+                    // A replacement starting board is a new hand. Retain the
+                    // original until the replacement has actually succeeded.
+                    if replacingRoot { retainedSolve = nil; activeStudy = nil; streetSolves.reset() }
                     streetSolves.remember(input, output: savedOutput, owned: !outcome.persistent,
                                           preservingLater: streetSolves.entries[input.board.count]?.output==savedOutput && streetSolves.entries[input.board.count]?.input.actionHistory==input.actionHistory)
                     postflop = outcome.solved; pendingHandoff = nil; renderPostflop()
-                    do { try recordStreet(input: input, output: savedOutput, handoff: handoff, parentID: parentStudyStreetID) }
-                    catch { setSource("Could not save hand study: " + String(describing: error)) }
+                    solveChanged = true
+                    if outcome.persistent {
+                        do { try recordStreet(input: input, output: savedOutput, handoff: handoff, parentID: parentStudyStreetID) }
+                        catch { setSource("Could not save hand study: " + String(describing: error)) }
+                    }
+                    canSaveResult = true
                     if let notice=outcome.notice { setSource(outcome.solved.convergence + "\n" + notice) }
                 case .failure(let error):
                     clear()
-                    if nextStreet {
+                    if previous != nil {
+                        renderPostflop(); setSource(String(describing: error))
+                    } else if nextStreet {
                         renderPostflop()
                         setSource("Could not calculate responses. Choose a card to retry.\n\n" + String(describing: error))
                     } else {
-                        setup.isHidden = handoff != nil; flopSetup.isHidden = handoff == nil
-                        status.stringValue = "Could not calculate responses"; showError(error)
+                        restoreSetup(handoff)
+                        setSource(String(describing: error))
                     }
-                    if let limit = error as? SolverStorageLimit {
-                        offerStorageRetry(limit, input: input, handoff: handoff, nextStreet: nextStreet)
+                    if pendingSave == nil, let limit = error as? SolverStorageLimit {
+                        offerStorageRetry(limit, input: input, handoff: handoff, nextStreet: nextStreet, replacing: previous, preparingLocks: preparingLocks)
                     }
                 }
             }
         }
     }
+    private func restoreSetup(_ handoff: PostflopHandoff?) {
+        clear()
+        setup.isHidden = handoff != nil
+        flopSetup.isHidden = handoff == nil
+        if let handoff = handoff { showHandoffStatus(handoff) }
+        else { showHandStatus() }
+        showBoard([])
+        showHistory(handoff?.actionHistory ?? [])
+        if let content = window.contentView { SuiCommands.refreshButtons(in: content) }
+    }
     // Written for Sui by us: approval retries the same request in a fresh directory.
-    func offerStorageRetry(_ limit: SolverStorageLimit, input: PostflopInput, handoff: PostflopHandoff?, nextStreet: Bool) {
+    func offerStorageRetry(_ limit: SolverStorageLimit, input: PostflopInput, handoff: PostflopHandoff?, nextStreet: Bool, replacing previous: Postflop? = nil, preparingLocks: Bool = false) {
         let amount = String(format: "%.0f", limit.suggestedBudgetGiB)
         let alert = NSAlert()
         alert.messageText = "Solver RAM budget exceeded"
@@ -1103,7 +1412,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self = self, !self.busy, response == .alertFirstButtonReturn else { return }
-            do { try self.beginSolve(input, handoff: handoff, nextStreet: nextStreet, retryBudgetGiB: limit.suggestedBudgetGiB) }
+            do { try self.beginSolve(input, handoff: handoff, nextStreet: nextStreet, retryBudgetGiB: limit.suggestedBudgetGiB, replacing: previous, preparingLocks: preparingLocks) }
             catch { self.setSource(String(describing: error)) }
         }
     }
@@ -1124,9 +1433,17 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let overlay = SolveLibraryView(cache: solveCache, entries: try solveCache.entries(), studies: try studyStore.entries(), players: tableSize.selectedItem?.tag ?? 6, postflop: mode.indexOfSelectedItem == 1, stakes: stakesPicker.titleOfSelectedItem ?? "NL50",
                 onGTO: { [weak self] count in
                     guard let self = self else { return }
-                    self.tableSize.selectItem(withTag: count); self.mode.selectItem(at: 0); self.preflop = nil; self.changeMode()
-                }, onStudy: { [weak self] study in try self?.openStudy(study) },
+                    self.retainSolve()
+                    self.tableSize.selectItem(withTag: count); self.preflop = nil; self.startNewHand()
+                }, onStudy: { [weak self] study in
+                    guard let self else { return }
+                    // Saving from the exit prompt may have updated this very row.
+                    if let current = self.activeStudy, current.id == study.id, !self.needsSolveSave {
+                        try self.openStudy(current)
+                    } else { try self.openStudy(study) }
+                },
                 onOpen: { [weak self] entry in try self?.openLegacySolve(entry) })
+            overlay.beforeLoad = { [weak self] resume in self?.resolveSolveExit(completion: resume) }
             overlay.present(in: content)
         } catch { setSource(String(describing: error)) }
     }
@@ -1156,23 +1473,32 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func commandEnabled(_ id: SuiCommandID) -> Bool {
         if id == .editUndo || id == .editRedo { return canUndoEdit(redo: id == .editRedo) }
-        guard !hasCommandModal else { return false }
+        guard !hasCommandModal, !resolvingSolveExit else { return false }
         let editing = preflop?.isEditingRange == true
         let ready = !busy && !editing
         switch id {
         case .editUndo, .editRedo: return false
-        case .solveSave: return ready
-        case .solveLoad, .handReset: return !busy && !resolvingRangeExit
+        case .solveSave: return ready && mode.indexOfSelectedItem == 1
+        case .gameOptions: return !busy && !resolvingRangeExit
+        case .solveLoad: return !busy && !resolvingRangeExit
         case .rangeEdit: return ready && rangeStore != nil && (preflop?.finished == false || pendingHandoff != nil || postflop != nil || mode.indexOfSelectedItem == 1)
         case .rangeLoad: return !busy && !resolvingRangeExit && rangeStore != nil && (preflop?.finished == false || pendingHandoff != nil || postflop != nil || mode.indexOfSelectedItem == 1)
-        case .rangeSave: return !busy && editing && preflop?.hasUnsavedRangeChanges == true
+        case .rangeSave:
+            return !busy && rangeStore != nil && (editing ? preflop?.hasUnsavedRangeChanges == true : (preflop?.unsavedRangeSeats.isEmpty == false || !activeStartingRangeDrafts.isEmpty))
         case .rangeUse, .rangeDiscard: return !busy && editing
+        case .lockHand:
+            return ready && postflop?.ending == nil && postflop?.node.decision != nil && (grid.chart?.comboWeights?[grid.selected] ?? 0) > 0
+        case .unlockHand:
+            guard ready, let post = postflop, post.ending == nil else { return false }
+            return post.lock(for: grid.selected) != nil
         case .solverStart, .chooseBoard: return ready && !setup.isHidden && mode.indexOfSelectedItem == 1
+        case .lowMemory: return ready && !betSizePicker.isHidden && mode.indexOfSelectedItem == 1
         case .chooseFlop: return ready && pendingHandoff != nil
+        case .prepareLocks: return ready && (pendingHandoff != nil || (!setup.isHidden && mode.indexOfSelectedItem == 1))
         case .chooseNextCard: return ready && postflop?.needsCard == true
         case .solverStop: return busy && stopNowButton.isEnabled
         case .solverCancel: return busy && !resettingSolve
-        case .historyPreflop: return !busy && !resolvingRangeExit && (preflop?.finished == true || streetSolves.entries[3] != nil)
+        case .historyPreflop: return !busy && !resolvingRangeExit
         case .historyFlop: return !busy && !resolvingRangeExit && streetSolves.entries[3] != nil
         case .historyTurn: return !busy && !resolvingRangeExit && streetSolves.entries[4] != nil
         case .historyRiver: return !busy && !resolvingRangeExit && streetSolves.entries[5] != nil
@@ -1185,12 +1511,21 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .editRedo: undoEdit(redo: true)
         case .solveSave: saveStudy()
         case .solveLoad: showSavedSolves()
-        case .rangeEdit, .rangeSave: toolbarAction()
-        case .rangeUse: resolveRangeEdits { _ in }
+        case .gameOptions: showGameOptions()
+        case .rangeEdit: editRange()
+        case .rangeSave: saveRange()
+        case .rangeUse:
+            preflop?.applyRangeDraft()
+            rangeEditHistory.removeAll()
+            renderPreflop()
         case .rangeLoad: loadRanges()
         case .rangeDiscard: discardRangeChanges()
-        case .handReset, .solverCancel: resetHand()
+        case .solverCancel: requestCancelRun()
+        case .prepareLocks: prepareNodeLocks()
+        case .lockHand: editNodeLock(remove: false)
+        case .unlockHand: editNodeLock(remove: true)
         case .solverStart: startSolve()
+        case .lowMemory: lowMemoryEnabled.toggle()
         case .solverStop: stopNow()
         case .chooseBoard: chooseBoard()
         case .chooseFlop: chooseFlop()
@@ -1203,71 +1538,104 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     func refreshRangePicker() {
-        let editing = !busy && postflop==nil && preflop?.finished==false
-        let inEditMode=preflop?.isEditingRange==true
-        grid.allowsGroupSelection = inEditMode
+        let editing = preflop?.isEditingRange == true
+        grid.allowsGroupSelection = editing
         commands.refreshShortcuts()
-        savedSolvesButton.isEnabled = !busy && !resolvingRangeExit
-        saveRangeButton.isHidden = !inEditMode || preflop?.hasUnsavedRangeChanges != true
+        savedSolvesButton.isEnabled = commandEnabled(.solveLoad)
+        saveRangeButton.isHidden = !editing || preflop?.hasUnsavedRangeChanges != true
         saveRangeButton.isEnabled = commandEnabled(.rangeSave)
-        loadRangesButton.isEnabled = commandEnabled(.rangeLoad)
-        saveStudyButton.isEnabled = !busy && !inEditMode
+        saveStudyButton.isHidden = mode.indexOfSelectedItem != 1
+        saveStudyButton.isEnabled = commandEnabled(.solveSave)
+        rangeButton.isHidden = editing
+        rangeButton.isEnabled = !busy && rangeStore != nil
         rakePicker.isEnabled = !busy && !resolvingRangeExit
         rakePicker.setEnabled((tableSize.selectedItem?.tag ?? 6) == 6, forSegment: 1)
         rakePicker.selectedSegment = stakesPicker.indexOfSelectedItem
-        discardRangeButton.isHidden = !editing || !inEditMode
-        mode.isEnabled = !busy && !resolvingRangeExit; tableSize.isEnabled = !busy && !resolvingRangeExit; stakesPicker.isEnabled = !busy && !resolvingRangeExit
-        loadedRangeLabel.font = .systemFont(ofSize: 12)
-        loadedRangeLabel.textColor = .secondaryLabelColor
-        loadedRangeLabel.stringValue = preflop?.activeProfile?.name ?? ""
-        loadedRangeLabel.isHidden = !editing || loadedRangeLabel.stringValue.isEmpty
-        let canEdit = editing || pendingHandoff != nil || postflop != nil || mode.indexOfSelectedItem == 1
-        resetButton.isHidden = !busy && !canEdit
-        loadRangesButton.isHidden = resetButton.isHidden
-        commands.bind(resetButton, to: busy ? .solverCancel : (inEditMode ? .rangeUse : .rangeEdit), title: busy ? "Cancel" : (inEditMode ? "Use range" : "Edit range"))
+        discardRangeButton.isHidden = !editing
+        mode.isEnabled = !busy && !resolvingRangeExit
+        tableSize.isEnabled = mode.isEnabled
+        resetButton.isHidden = !busy && !editing
+        commands.bind(resetButton, to: busy ? .solverCancel : .rangeUse)
+        resetButton.title = busy ? (resettingSolve ? "Cancelling…" : "Cancel") : "Use range"
+        rangeButton.toolTip = rangeStoreError.map { String(describing: $0) }
         for view in setup.arrangedSubviews + flopSetup.arrangedSubviews {
             if let button = view as? NSButton, let value = button.identifier?.rawValue, let id = SuiCommandID(rawValue: value) { button.isEnabled = commandEnabled(id) }
         }
-        if busy { return }
-        resetButton.title = inEditMode ? "Use range" : "Edit range"
-        resetButton.isEnabled = canEdit && rangeStore != nil
-        resetButton.toolTip=rangeStoreError.map { String(describing: $0) }
     }
-    var chooseRangeEdit: (String) -> Bool? = { name in
-        let alert = NSAlert(); alert.messageText = "Edit saved range?"; alert.informativeText = name
-        alert.addButton(withTitle: "Edit range"); alert.addButton(withTitle: "New range"); alert.addButton(withTitle: "Cancel")
-        let response = alert.runModal()
-        if response == .alertFirstButtonReturn { return true }
-        if response == .alertSecondButtonReturn { return false }
-        return nil
-    }
-    @objc func toolbarAction() {
-        if busy { resetHand(); return }
-        guard let pre=preflop, !pre.finished, postflop == nil else { loadRanges(); return }
+    var chooseRangeEdit: (String) -> Bool? = chooseSavedRangeTarget
+    private func editRange() {
+        guard let pre = preflop, !pre.finished, postflop == nil else { showStartingRanges(); return }
         do {
-            if !pre.isEditingRange {
-                try pre.beginRangeEdit(); rangeEditHistory.removeAll(); renderPreflop(); return
-            }
-            presentRangeSave { _ in }
+            try pre.beginRangeEdit()
+            rangeEditHistory.removeAll()
+            renderPreflop()
         } catch { setSource(String(describing: error)) }
     }
-    func presentRangeSave(completion: @escaping (Bool) -> Void) {
-        guard let pre = preflop, pre.isEditingRange, let profile = pre.activeProfile, let content = window?.contentView else { completion(false); return }
-        var makeCopy = false
-        if profile.saved || profile.sourceProfileID != nil {
+    private var activeStartingRangeDrafts: [String: StartingRangePresetDraft] {
+        guard postflop == nil, pendingHandoff == nil else { return startingRangeDrafts }
+        // A directly edited setup field supersedes the last range applied by the modal editor.
+        return startingRangeDrafts.filter { seat, draft in
+            let field = seat == "OOP" ? oop : ip
+            if field.stringValue == rangeText(draft.range) { return true }
+            let actual = try? parseRange(field.stringValue).filter { $0.value != 0 }
+            return actual == draft.range.filter { $0.value != 0 }
+        }
+    }
+    private func saveRange() {
+        if preflop?.isEditingRange == true { presentRangeSave { _ in }; return }
+        let seats = preflop?.unsavedRangeSeats ?? []
+        let startingSeats = activeStartingRangeDrafts.keys.sorted()
+        let choices = seats.map { (seat: $0, starting: false) } + startingSeats.map { (seat: $0, starting: true) }
+        guard !choices.isEmpty else { return }
+        var index = 0
+        if choices.count > 1 {
+            let picker = NSAlert()
+            picker.messageText = "Save range"
+            let positions = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 180, height: 26))
+            for choice in choices {
+                positions.addItem(withTitle: "\(choice.seat) · \(choice.starting ? "Starting range" : "Preflop")")
+            }
+            positions.setAccessibilityLabel("Player range")
+            picker.accessoryView = positions
+            picker.addButton(withTitle: "Continue")
+            picker.addButton(withTitle: "Cancel")
+            guard picker.runModal() == .alertFirstButtonReturn else { return }
+            index = positions.indexOfSelectedItem
+        }
+        let choice = choices[index]
+        if choice.starting { presentStartingRangeSave(seat: choice.seat) }
+        else { presentRangeSave(seat: choice.seat) { _ in } }
+    }
+    func presentRangeSave(seat: String? = nil, completion: @escaping (Bool) -> Void) {
+        guard let pre = preflop, let seat = seat ?? pre.actor, let profile = pre.rangeProfiles[seat],
+              let content = window?.contentView else { completion(false); return }
+        let editing = pre.isEditingRange
+        guard let key = editing ? pre.decisionKey : profile.unsavedDecisions?.last else { completion(false); return }
+        let updatesSource = profile.sourceProfileID != nil &&
+            (profile.importedDecisionKey.map { $0 == key } ?? (key == pre.decisionKey))
+        var makeCopy = profile.sourceProfileID != nil && !updatesSource
+        if updatesSource || (profile.saved && profile.sourceProfileID == nil) {
             guard let editOriginal = chooseRangeEdit(profile.name) else { completion(false); return }
             makeCopy = !editOriginal
         }
-        let editor = RangeNameEditor(value: !makeCopy && (profile.saved || profile.sourceProfileID != nil) ? profile.name : "") { [weak self, weak pre] name in
+        let editor = RangeNameEditor(value: !makeCopy && (profile.saved || updatesSource) ? profile.name : "") { [weak self, weak pre] name in
             guard let self = self, let pre = pre, let store = self.rangeStore else { throw Failure("Saved range store unavailable") }
-            guard var current = pre.activeProfile else { throw Failure("No range selected") }
-            if makeCopy { current.id = UUID(); current.saved = false; current.sourceProfileID = nil; current.sourceDecisionKey = nil }
-            let saved = try store.saveEdited(current, decisionKey: pre.decisionKey, name: name) { stakes in
-                stakes == "NL500" ? self.root : self.root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("preflop")
+            guard let original = pre.rangeProfiles[seat] else { throw Failure("No range selected") }
+            var current = original
+            if makeCopy {
+                current.id = UUID()
+                current.sourceProfileID = nil
+                current.sourceDecisionKey = nil
+                current.importedDecisionKey = nil
             }
-            try pre.useProfile(saved)
-            try self.persistStudy()
-            try pre.finishRangeEdit(saved); self.rangeEditHistory.removeAll(); self.renderPreflop()
+            let saved = try store.saveEdited(current, decisionKey: key, name: name, library: self.preflopLibraryURL)
+            pre.rangeProfiles[seat] = saved
+            do { try self.persistStudy() }
+            catch { pre.rangeProfiles[seat] = original; throw error }
+            if editing { try pre.finishRangeEdit(saved); self.rangeEditHistory.removeAll() }
+            if self.postflop != nil { self.renderPostflop() }
+            else if self.pendingHandoff == nil { self.renderPreflop() }
+            else { self.refreshRangePicker() }
         }
         editor.onFinish = completion
         editor.present(in: content); window?.makeFirstResponder(editor.name)
@@ -1346,23 +1714,29 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
             editor.present(in: content)
         } catch { setSource(String(describing: error)) }
     }
-    func preflopLibrary(_ players: Int, stakes requestedStakes: String? = nil) throws -> Preflop {
-        let stakes = requestedStakes ?? stakesPicker.titleOfSelectedItem ?? "NL50"
-        let library = stakes == "NL500" ? root : root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("preflop")
-        return try Preflop(root: library, players: players, stakes: stakes)
+    private func preflopLibraryURL(_ stakes: String) -> URL {
+        if stakes == "NL500" { return root }
+        // The NL500 root is solver/ranges/qb_ranges/<pack>.
+        return root.deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("preflop")
+    }
+    func preflopLibrary(_ players: Int, stakes: String? = nil) throws -> Preflop {
+        let stakes = stakes ?? stakesPicker.titleOfSelectedItem ?? "NL50"
+        return try Preflop(root: preflopLibraryURL(stakes), players: players, stakes: stakes)
     }
     @objc func changeRake() {
+        gamePopover.close()
         guard !busy else { return }
-        if preflop?.isEditingRange == true {
-            let requested = rakePicker.selectedSegment; rakePicker.selectedSegment = stakesPicker.indexOfSelectedItem
-            resolveRangeEdits { [weak self] allowed in
-                guard let self = self, allowed else { return }
-                self.rakePicker.selectedSegment = requested; self.changeRake()
-            }
-            return
+        let requested = rakePicker.selectedSegment
+        rakePicker.selectedSegment = stakesPicker.indexOfSelectedItem
+        resolveRangeEdits { [weak self] allowed in
+            guard let self, allowed else { return }
+            self.retainSolve()
+            self.rakePicker.selectedSegment = requested
+            self.stakesPicker.selectItem(at: requested)
+            self.preflop = nil
+            self.startNewHand()
         }
-        stakesPicker.selectItem(at: rakePicker.selectedSegment)
-        preflop = nil; resetHand()
     }
     func applyLoadedRange(_ mixes: [String:[Double]], name: String, source: PreflopRangeProfile?, key: String?) throws {
         guard let pre = preflop else { throw Failure("No active player") }
@@ -1383,7 +1757,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if pre.isEditingRange && pre.hasUnsavedRangeChanges {
                 resolveRangeEdits { [weak self] allowed in if allowed { self?.loadRanges() } }; return
             }
-            let picker = RangePresetPicker(players: pre.players, stakes: pre.stakes, profiles: rangeStore?.ranges ?? [], makePreflop: { [weak self] count, rake in
+            let picker = RangePresetPicker(players: pre.players, stakes: pre.stakes, position: pre.actor, profiles: rangeStore?.ranges ?? [], makePreflop: { [weak self] count, rake in
                 guard let self = self else { throw Failure("Window closed") }; return try self.preflopLibrary(count, stakes: rake)
             }) { [weak self] mixes, name, source, key in
                 guard let self = self else { return }
@@ -1391,67 +1765,110 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             picker.present(in: content); return
         }
+        showStartingRanges(loading: true)
+    }
+    private func showStartingRanges(loading: Bool = false) {
+        guard !busy, let content = window.contentView else { return }
         do {
-            let original = pendingHandoff ?? activeStudy?.handoff ?? streetSolves.entries[3].map {
+            let original = pendingHandoff ?? (postflop == nil ? nil : activeStudy?.handoff ?? streetSolves.entries[3].map {
                 PostflopHandoff(oopSeat: $0.input.oopSeat, ipSeat: $0.input.ipSeat, pot: $0.input.pot, stack: $0.input.stack, oopRange: $0.input.oop, ipRange: $0.input.ip, history: [], rangeSources: [:], actionHistory: $0.input.actionHistory)
-            }
+            })
             let sourceRanges: [String:[String:Double]]
             if let original = original { sourceRanges = [original.oopSeat: original.oopRange, original.ipSeat: original.ipRange] }
             else { sourceRanges = ["OOP": try parseRange(oop.stringValue.isEmpty ? "AA" : oop.stringValue), "IP": try parseRange(ip.stringValue.isEmpty ? "KK" : ip.stringValue)] }
             // Preserve exact suit-combo weights; the class editor is only used
             // for class ranges. Do not silently flatten a saved combo strategy.
             guard sourceRanges.values.allSatisfy({ Set($0.keys).isSubset(of: Set(hands)) }) else { throw Failure("Exact combo ranges are retained in this solve. Rewind to preflop to edit player ranges.") }
-            let editor = ActiveRangesEditor(ranges: sourceRanges, players: tableSize.selectedItem?.tag ?? 6, stakes: stakesPicker.titleOfSelectedItem ?? "NL50", profiles: rangeStore?.ranges ?? [], makePreflop: { [weak self] count, rake in
+            let editor = ActiveRangesEditor(ranges: sourceRanges, pendingPresets: activeStartingRangeDrafts, showsLoadControls: loading, players: tableSize.selectedItem?.tag ?? 6, stakes: stakesPicker.titleOfSelectedItem ?? "NL50", profiles: rangeStore?.ranges ?? [], makePreflop: { [weak self] count, rake in
                 guard let self = self else { throw Failure("Window closed") }; return try self.preflopLibrary(count, stakes: rake)
             }, onSave: { [weak self] seat, range, name, origin, sourceKey, category in
-                guard let self = self, let store = self.rangeStore else { throw Failure("Range library unavailable") }
-                if var original = origin, let key = sourceKey, let oldMixes = original.decisions[key] {
-                    let library = original.scope.stakes == "NL500" ? self.root : self.root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("preflop")
-                    let source = try Preflop(root: library, players: original.scope.players, stakes: original.scope.stakes)
-                    source.rangeProfiles[original.scope.position] = original; try source.replayDecision(key)
-                    let legal = source.editableActions
-                    let chosen = (category == 0 ? [3] : (category == 1 ? [1,2] : [1,2,3])).filter { legal[$0] }
-                    let other = (0..<4).filter { legal[$0] && !chosen.contains($0) }
-                    guard !chosen.isEmpty else { throw Failure("This action is unavailable in the source range") }
-                    original.decisions[key] = Dictionary(uniqueKeysWithValues: hands.map { hand in
-                        let value = range[hand] ?? 0, old = oldMixes[hand] ?? [1,0,0,0]
-                        var mix = [Double](repeating: 0, count: 4)
-                        for (indices, total) in [(chosen, value), (other, 1 - value)] {
-                            let sum = indices.reduce(0.0) { $0 + old[$1] }
-                            for (offset,index) in indices.enumerated() { mix[index] = sum > 0 ? total * old[index] / sum : (offset == 0 ? total : 0) }
-                        }
-                        return (hand,mix)
-                    })
-                    try store.save(original, name: name); return
+                guard let self = self else { throw Failure("Window closed") }
+                try self.storeStartingRange(seat: seat, range: range, name: name, origin: origin, sourceKey: sourceKey, category: category)
+                if self.startingRangeDrafts[seat]?.range.filter({ $0.value != 0 }) == range.filter({ $0.value != 0 }) {
+                    self.startingRangeDrafts[seat] = nil
                 }
-                let scope = PreflopRangeScope(players: self.tableSize.selectedItem?.tag ?? 6, position: seat == "IP" ? ((self.tableSize.selectedItem?.tag ?? 6) == 2 ? "SB" : "BTN") : (seat == "OOP" ? "BB" : seat), stakes: self.stakesPicker.titleOfSelectedItem ?? "NL50")
-                var profile = PreflopRangeProfile(scope: scope)
-                profile.decisions[""] = Dictionary(uniqueKeysWithValues: hands.map { hand in let value = range[hand] ?? 0; return (hand, [1-value,0,0,value]) })
-                try store.save(profile, name: name)
             }, onApply: { [weak self] ranges in
                 guard let self = self else { return }
                 if let original = original {
                     guard let oop = ranges[original.oopSeat], let ip = ranges[original.ipSeat], oop.values.contains(where: { $0 > 0 }), ip.values.contains(where: { $0 > 0 }) else { throw Failure("Both players need a nonempty range") }
                     let edited = PostflopHandoff(oopSeat: original.oopSeat, ipSeat: original.ipSeat, pot: original.pot, stack: original.stack, oopRange: oop, ipRange: ip, history: original.history, rangeSources: original.rangeSources, actionHistory: original.actionHistory)
+                    self.retainSolve()
                     self.pendingHandoff = edited; self.postflop = nil; self.showBoard([])
                     self.setup.isHidden = true; self.flopSetup.isHidden = false; self.betSizePicker.isHidden = false
-                    self.clear(); self.showHistory(edited.actionHistory)
-                    if self.activeStudy != nil { self.activeStudy?.handoff = edited; try self.persistStudy() }
+                    if self.retainedSolve == nil { self.activeStudy?.handoff = edited }
+                    self.clear(); self.showHistory(edited.actionHistory); self.showHandoffStatus(edited)
                 } else {
-                    func text(_ range: [String:Double]) -> String { range.keys.sorted().map { "\($0):\(range[$0]!)" }.joined(separator: ",") }
-                    self.oop.stringValue = text(ranges["OOP"] ?? [:]); self.ip.stringValue = text(ranges["IP"] ?? [:])
+                    self.oop.stringValue = rangeText(ranges["OOP"] ?? [:])
+                    self.ip.stringValue = rangeText(ranges["IP"] ?? [:])
                 }
             })
+            editor.skipUnchangedApply = postflop != nil
+            editor.onApplyPresets = { [weak self] drafts in
+                guard let self = self else { return }
+                self.startingRangeDrafts = drafts
+                do { try self.persistStudy() }
+                catch { self.setSource(String(describing: error)) }
+            }
             editor.present(in: content)
         } catch { setSource(String(describing: error)) }
     }
+    private func presentStartingRangeSave(seat: String) {
+        guard let draft = activeStartingRangeDrafts[seat], let content = window.contentView else { return }
+        var origin = draft.origin
+        if let source = origin {
+            guard let update = chooseRangeEdit(source.profile.name) else { return }
+            if !update { origin = nil }
+        }
+        let editor = RangeNameEditor(value: origin?.profile.name ?? "", title: "Save \(seat) range") { [weak self] name in
+            guard let self = self else { throw Failure("Window closed") }
+            try self.storeStartingRange(seat: seat, range: draft.range, name: name, origin: origin?.profile,
+                                        sourceKey: origin?.key, category: origin?.category ?? 0)
+            self.startingRangeDrafts[seat] = nil
+            do { try self.persistStudy() }
+            catch { self.setSource(String(describing: error)) }
+        }
+        editor.present(in: content)
+    }
+    private func storeStartingRange(seat: String, range: [String:Double], name: String,
+                                    origin: PreflopRangeProfile?, sourceKey: String?, category: Int) throws {
+        guard let store = rangeStore else { throw Failure("Range library unavailable") }
+        if let origin = origin, let key = sourceKey {
+            guard var original = store.ranges.first(where: { $0.id == origin.id }), let oldMixes = original.decisions[key] else { throw Failure("The source range is missing. Save a copy instead.") }
+            let source = try self.preflopLibrary(original.scope.players, stakes: original.scope.stakes)
+            source.rangeProfiles[original.scope.position] = original; try source.replayDecision(key)
+            let legal = source.editableActions
+            let chosen = (category == 0 ? [3] : (category == 1 ? [1,2] : [1,2,3])).filter { legal[$0] }
+            let other = (0..<4).filter { legal[$0] && !chosen.contains($0) }
+            guard !chosen.isEmpty else { throw Failure("This action is unavailable in the source range") }
+            original.decisions[key] = Dictionary(uniqueKeysWithValues: hands.map { hand in
+                let value = range[hand] ?? 0, old = oldMixes[hand] ?? [1,0,0,0]
+                var mix = [Double](repeating: 0, count: 4)
+                for (indices, total) in [(chosen, value), (other, 1 - value)] {
+                    let sum = indices.reduce(0.0) { $0 + old[$1] }
+                    for (offset,index) in indices.enumerated() { mix[index] = sum > 0 ? total * old[index] / sum : (offset == 0 ? total : 0) }
+                }
+                return (hand,mix)
+            })
+            try store.save(original, name: name); return
+        }
+        let scope = PreflopRangeScope(players: self.tableSize.selectedItem?.tag ?? 6, position: seat == "IP" ? ((self.tableSize.selectedItem?.tag ?? 6) == 2 ? "SB" : "BTN") : (seat == "OOP" ? "BB" : seat), stakes: self.stakesPicker.titleOfSelectedItem ?? "NL50")
+        var profile = PreflopRangeProfile(scope: scope)
+        profile.decisions[""] = Dictionary(uniqueKeysWithValues: hands.map { hand in let value = range[hand] ?? 0; return (hand, [1-value,0,0,value]) })
+        try store.save(profile, name: name)
+    }
     func studySnapshot(name: String) throws -> HandStudy {
-        let actions = postflop?.actionHistory ?? preflop?.actionHistory ?? pendingHandoff?.actionHistory ?? []
-        var study = activeStudy ?? HandStudy(name: name, players: preflop?.players ?? (tableSize.selectedItem?.tag ?? 6), stakes: preflop?.stakes ?? (stakesPicker.titleOfSelectedItem ?? "NL50"), profiles: preflop?.rangeProfiles ?? [:], preflopActions: actions.filter { $0.street == "Preflop" }, handoff: pendingHandoff)
+        let pre = retainedSolve == nil ? preflop : retainedSolve?.pre
+        let handoff = retainedSolve == nil ? pendingHandoff : nil
+        let actions = solvedDecision?.actionHistory ?? handoff?.actionHistory ?? pre?.actionHistory ?? []
+        let players = retainedSolve?.players ?? pre?.players ?? tableSize.selectedItem?.tag ?? 6
+        let stakes = retainedSolve?.stakes ?? pre?.stakes ?? stakesPicker.titleOfSelectedItem ?? "NL50"
+        var study = activeStudy ?? HandStudy(name: name, players: players, stakes: stakes, profiles: pre?.rangeProfiles ?? [:], preflopActions: actions.filter { $0.street == "Preflop" }, handoff: handoff)
         study.name = name; study.updated = Date(); study.history = actions
-        if let pre = preflop { study.profiles = pre.rangeProfiles; study.preflopActions = pre.actionHistory }
-        if let handoff = pendingHandoff { study.handoff = handoff }
-        if let post = postflop {
+        let drafts = retainedSolve?.drafts ?? activeStartingRangeDrafts
+        study.startingRangeDrafts = drafts.isEmpty ? nil : drafts
+        if let pre { study.profiles = pre.rangeProfiles; study.preflopActions = pre.actionHistory }
+        if let handoff { study.handoff = handoff }
+        if let post = solvedDecision {
             study.currentSolveID = UUID(uuidString: URL(fileURLWithPath: post.resultPath).lastPathComponent)
             study.currentStreetID = study.streets.last(where: { $0.solveID == study.currentSolveID && $0.input.script() == post.input.script() && $0.input.actionHistory == post.input.actionHistory })?.id
             let line = try study.activeLine()
@@ -1461,21 +1878,64 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else { study.currentSolveID = nil; study.currentStreetID = nil }
         return study
     }
+    // A CLI solve or a failed automatic archive can still be displayed from
+    // its run directory. Never publish a hand pointing at a temporary UUID.
+    private func archiveCurrentStreetIfNeeded() throws {
+        guard let post = solvedDecision else { return }
+        let source = URL(fileURLWithPath: post.resultPath)
+        if source.deletingLastPathComponent().standardizedFileURL.path == solveCache.directory.standardizedFileURL.path,
+           let id = UUID(uuidString: source.lastPathComponent),
+           activeStudy?.streets.contains(where: { $0.solveID == id }) == true {
+            guard let entry = try solveCache.entries().first(where: { $0.id == id }) else {
+                throw Failure("Saved street is missing")
+            }
+            try solveCache.validate(entry)
+            return
+        }
+        let parent = try activeStudy?.activeLine().last {
+            $0.input.board.count < post.input.board.count && post.input.actionHistory.starts(with: $0.input.actionHistory)
+        }
+        let identity = try SolveCache.identity(input: post.input, engine: "imported-unknown", options: "imported")
+        let entry = try solveCache.save(input: post.input, output: source, identity: identity,
+                                        imported: true, parentID: parent?.solveID)
+        let archived = try Postflop(input: post.input, output: entry.directory)
+        try archived.replay(post.actionHistory)
+        streetSolves.remember(post.input, output: entry.directory, owned: false)
+        if retainedSolve != nil { retainedSolve?.post = archived }
+        else { postflop = archived }
+        try recordStreet(input: post.input, output: entry.directory, handoff: nil, parentID: parent?.id)
+    }
     func persistStudy() throws {
-        guard let active = activeStudy else { return }
+        guard retainedSolve == nil, let active = activeStudy else { return }
+        if !active.streets.isEmpty { solveChanged = true }
         let study = try studySnapshot(name: active.name); try studyStore.save(study); activeStudy = study
     }
     @objc func saveStudy() {
-        guard !busy, preflop?.isEditingRange != true, let content = window.contentView else { return }
+        guard commandEnabled(.solveSave) else { return }
+        presentStudySave { _ in }
+    }
+    private func presentStudySave(completion: @escaping (Bool) -> Void) {
+        guard let content = window.contentView else { completion(false); return }
+        if let existing = solveNameEditor, existing.superview != nil {
+            let before = existing.onFinish
+            existing.onFinish = { saved in before?(saved); completion(saved) }
+            window.makeFirstResponder(existing.name)
+            return
+        }
         let editor = RangeNameEditor(value: activeStudy?.name ?? "", title: "Save solve") { [weak self] name in
-            guard let self = self else { return }
+            guard let self else { throw Failure("Window closed") }
+            guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure("Enter a solve name") }
+            try self.archiveCurrentStreetIfNeeded()
             var study = try self.studySnapshot(name: name)
             if self.preflop == nil && study.handoff == nil && study.streets.isEmpty {
                 let input = try PostflopInput(board: self.selectedBoard.joined(separator: ","), pot: self.pot.stringValue, stack: self.stack.stringValue, ip: self.ip.stringValue, oop: self.oop.stringValue)
                 study.handoff = PostflopHandoff(oopSeat: input.oopSeat, ipSeat: input.ipSeat, pot: input.pot, stack: input.stack, oopRange: input.oop, ipRange: input.ip, history: [], rangeSources: [:], actionHistory: [])
             }
             try self.studyStore.save(study); self.activeStudy = study
+            self.solveChanged = false
         }
+        solveNameEditor = editor
+        editor.onFinish = completion
         editor.present(in: content); window.makeFirstResponder(editor.name)
     }
     func recordStreet(input: PostflopInput, output: URL, handoff: PostflopHandoff?, parentID: UUID?) throws {
@@ -1490,8 +1950,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let line = try study.activeLine()
         if study.lineTipID == nil || !line.contains(where: { $0.id == street.id }) { study.lineTipID = street.id }
         study.currentStreetID = street.id
-        study.currentSolveID = id; study.history = postflop?.actionHistory ?? input.actionHistory
-        try studyStore.save(study); activeStudy = study
+        study.currentSolveID = id; study.history = solvedDecision?.actionHistory ?? input.actionHistory
+        activeStudy = study
+        solveChanged = true
+        try studyStore.save(study)
     }
     func openLegacySolve(_ entry: SavedSolve) throws {
         try solveCache.validate(entry)
@@ -1520,8 +1982,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let restoredPre: Preflop?
         if !study.preflopActions.isEmpty || study.streets.isEmpty && study.handoff == nil {
-            let library = study.stakes == "NL500" ? root : root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("preflop")
-            let pre = try Preflop(root: library, players: study.players, stakes: study.stakes); pre.rangeProfiles = study.profiles
+            let pre = try preflopLibrary(study.players, stakes: study.stakes)
+            pre.rangeProfiles = study.profiles
             while pre.actionHistory.count < study.preflopActions.count { try pre.advance(study.preflopActions[pre.actionHistory.count].action) }
             restoredPre = pre
         } else { restoredPre = nil }
@@ -1529,19 +1991,30 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let restoredPost = try selected.map { street, entry -> Postflop in
             let post = try Postflop(input: street.input, output: entry.directory); try post.replay(study.history); return post
         }
+        guard restoredPost != nil || restoredPre?.finished == false || study.handoff != nil else {
+            throw Failure("Study has no decisions")
+        }
+        if study.streets.isEmpty { retainSolve() }
+        if !study.streets.isEmpty || retainedSolve == nil {
+            retainedSolve = nil
+            solveChanged = false
+            activeStudy = study
+            streetSolves.reset()
+            for (street,entry) in restoredEntries { streetSolves.remember(street.input, output: entry.directory, owned: false, preservingLater: true) }
+        }
         rangeEditHistory.removeAll()
-        activeStudy = study; preflop = restoredPre; postflop = restoredPost; pendingHandoff = nil
-        streetSolves.reset()
-        for (street,entry) in restoredEntries { streetSolves.remember(street.input, output: entry.directory, owned: false, preservingLater: true) }
+        startingRangeDrafts = study.startingRangeDrafts ?? [:]; preparedLockRequest = nil
+        preflop = restoredPre; postflop = restoredPost; pendingHandoff = nil
+        if !study.streets.isEmpty && restoredPost == nil { retainSolve() }
         tableSize.selectItem(withTag: study.players); stakesPicker.selectItem(withTitle: study.stakes)
         if let post = restoredPost {
             mode.selectItem(at: 1); setup.isHidden = true; flopSetup.isHidden = true; restoreSolveSettings(post.input); renderPostflop()
         } else if let pre = restoredPre, !pre.finished {
-            mode.selectItem(at: 0); setup.isHidden = true; flopSetup.isHidden = true; betSizePicker.isHidden = true; renderPreflop()
+            mode.selectItem(at: 0); setup.isHidden = true; flopSetup.isHidden = true; betSizePicker.isHidden = true; showBoard([]); renderPreflop()
         } else if let handoff = study.handoff {
             mode.selectItem(at: 1); pendingHandoff = handoff; setup.isHidden = true; flopSetup.isHidden = false; betSizePicker.isHidden = false
             clear(); showBoard([]); showHistory(handoff.actionHistory)
-            status.stringValue = "\(handoff.oopSeat) vs \(handoff.ipSeat) · Pot \(String(format: "%.2f", handoff.pot)) BB"
+            showHandoffStatus(handoff)
         } else { throw Failure("Study has no decisions") }
     }
     func rewindAction(_ index: Int) {
@@ -1556,23 +2029,24 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let action = history[index]
             if action.street == "Preflop" {
                 guard let pre = preflop else { throw Failure("This older solve has no preflop decision tree. Its starting ranges are available through Edit range.") }
-                preflop = try pre.rewound(to: index); postflop = nil; pendingHandoff = nil
+                let restored = try pre.rewound(to: index)
+                retainSolve()
+                preflop = restored; postflop = nil; pendingHandoff = nil
                 mode.selectItem(at: 0); setup.isHidden = true; flopSetup.isHidden = true; betSizePicker.isHidden = true; showBoard([]); renderPreflop()
             } else {
-                guard let entry = streetSolves.entries[action.board.count], history.starts(with: entry.input.actionHistory) else { throw Failure("No saved strategy for this decision") }
+                guard let entry = streetSolves.entries[action.board.count] else { throw Failure("No saved strategy for this decision") }
                 let post = try Postflop(input: entry.input, output: entry.output)
                 try post.replay(Array(history.prefix(index)))
-                postflop = post; pendingHandoff = nil; setup.isHidden = true; flopSetup.isHidden = true; mode.selectItem(at: 1)
-                restoreSolveSettings(entry.input); renderPostflop()
+                returnToSolve(post)
             }
         } catch { setSource(String(describing: error)) }
     }
     func restoreSolveSettings(_ input: PostflopInput) {
         storageBudget.stringValue = String(format: "%.4g", input.storageBudgetGiB)
+        lowMemoryEnabled = input.lowMemory ?? usesCompactRiver(launchSolverOptions)
         raiseLimitPicker.selectItem(at: input.raiseLimit)
         for button in betSizeButtons { button.state = input.betSizes.contains(PostflopBetSize.allCases[button.tag]) ? .on : .off }
     }
-    @objc func rewindStreet(_ sender: NSButton) { rewind(to: sender.tag) }
     func rewind(to street: Int) {
         guard !busy else { return }
         if preflop?.isEditingRange == true {
@@ -1581,29 +2055,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         do {
             if street == 0 {
-                guard preflop?.finished == true || streetSolves.entries[3] != nil else { return }
-                if let entry = streetSolves.entries[3] { restoreSolveSettings(entry.input) }
-                postflop = nil; showBoard([])
-                if let preflop = preflop {
-                    self.preflop = try preflop.rewound(to: 0)
-                    pendingHandoff = nil; setup.isHidden = true; flopSetup.isHidden = true; betSizePicker.isHidden = true; mode.selectItem(at: 0)
-                    renderPreflop()
-                } else if let entry = streetSolves.entries[3] {
-                    let input = entry.input
-                    mode.selectItem(at: 1); pendingHandoff = nil; setup.isHidden = false; flopSetup.isHidden = true
-                    selectedBoard = input.board; boardButton.title = input.board.map(cardDisplay).joined(separator: " ")
-                    pot.stringValue = String(input.pot); stack.stringValue = String(input.stack)
-                    ip.stringValue = input.ip.keys.sorted().map { "\($0):\(input.ip[$0]!)" }.joined(separator: ",")
-                    oop.stringValue = input.oop.keys.sorted().map { "\($0):\(input.oop[$0]!)" }.joined(separator: ",")
-                    clear(); betSizePicker.isHidden = false; status.stringValue = ""; showHistory(input.actionHistory)
-                }
+                let first = try preflop?.rewound(to: 0) ?? preflopLibrary(tableSize.selectedItem?.tag ?? 6)
+                retainSolve()
+                preflop = first; postflop = nil; pendingHandoff = nil
+                setup.isHidden = true; flopSetup.isHidden = true; betSizePicker.isHidden = true
+                mode.selectItem(at: 0); showBoard([]); renderPreflop()
             } else if let entry = streetSolves.entries[street] {
-                restoreSolveSettings(entry.input)
-                postflop = try Postflop(input: entry.input, output: entry.output)
-                pendingHandoff = nil; setup.isHidden = true; flopSetup.isHidden = true
-                mode.selectItem(at: 1); renderPostflop()
+                returnToSolve(try Postflop(input: entry.input, output: entry.output))
             }
-        } catch { showError(error) }
+        } catch { setSource(String(describing: error)) }
     }
     @objc func stopNow() {
         guard busy else { return }
@@ -1615,18 +2075,57 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var hasRangeDrafts: Bool {
         preflop?.isEditingRange == true || window?.contentView?.subviews.compactMap({ $0 as? RangeOverlay }).contains(where: { $0.hasUnsavedChanges }) == true
     }
+    private var needsExitDecision: Bool {
+        !closingAfterApproval && (hasRangeDrafts || resolvingRangeExit || resolvingSolveExit ||
+                                needsSolveSave || busy || solveNameEditor?.superview != nil)
+    }
+    func resolveHandExit(completion: @escaping (Bool) -> Void) {
+        guard !resolvingRangeExit && !resolvingSolveExit else { completion(false); return }
+        guard hasRangeDrafts else { resolveSolveExit(completion: completion); return }
+        resolveRangeEdits { [weak self] allowed in
+            guard let self, allowed else { completion(false); return }
+            self.resolveSolveExit(completion: completion)
+        }
+    }
+    func resolveSolveExit(completion: @escaping (Bool) -> Void) {
+        guard !resolvingSolveExit else { completion(false); return }
+        guard needsSolveSave || busy || solveNameEditor?.superview != nil else { completion(true); return }
+        resolvingSolveExit = true
+        func finish(_ allowed: Bool) {
+            resolvingSolveExit = false
+            if let content = window?.contentView { SuiCommands.refreshButtons(in: content) }
+            completion(allowed)
+        }
+        switch chooseSolveExit(busy ? "Stop and save this solve?" : "Save this solve?") {
+        case .cancel: finish(false)
+        case .discard:
+            solveNameEditor?.dismissWithoutPrompt()
+            finish(true)
+        case .save:
+            if busy {
+                do {
+                    try solverControl.finish()
+                    saveAfterStop = finish
+                    stopNowButton.title = "Stopping…"; stopNowButton.isEnabled = false
+                } catch { setSource(String(describing: error)); finish(false) }
+            } else { presentStudySave(completion: finish) }
+        }
+    }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard hasRangeDrafts || resolvingRangeExit else { return true }
-        resolveRangeEdits { [weak sender] allowed in
-            if allowed { DispatchQueue.main.async { [weak sender] in sender?.performClose(nil) } }
+        guard needsExitDecision else { return true }
+        resolveHandExit { [weak self, weak sender] allowed in
+            guard let self, allowed else { return }
+            self.closingAfterApproval = true
+            DispatchQueue.main.async { [weak sender] in sender?.performClose(nil) }
         }
         return false
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard hasRangeDrafts || resolvingRangeExit else { return .terminateNow }
+        guard needsExitDecision else { return .terminateNow }
+        guard !resolvingSolveExit && !resolvingRangeExit else { return .terminateCancel }
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { sender.reply(toApplicationShouldTerminate: false); return }
-            self.resolveRangeEdits { allowed in sender.reply(toApplicationShouldTerminate: allowed) }
+            guard let self else { sender.reply(toApplicationShouldTerminate: false); return }
+            self.resolveHandExit { allowed in sender.reply(toApplicationShouldTerminate: allowed) }
         }
         return .terminateLater
     }

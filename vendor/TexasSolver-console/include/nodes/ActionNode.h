@@ -20,12 +20,16 @@ public:
     vector<GameActions>& getActions();
     vector<shared_ptr<GameTreeNode>>& getChildrens();
     int getPlayer();
+    // Only current-street decision nodes can carry locks.
+    map<size_t, vector<float>> lockedHands;
+    void applyLocks(vector<float>& strategy) const;
+    json exportStrategy(Trainable& state) const;
     Trainable* borrowTrainable(int i,bool create=true);
     shared_ptr<Trainable> getTrainable(int i,bool create_on_site=true);
     void setTrainable(vector<shared_ptr<Trainable>> trainable,vector<PrivateCards>* player_privates);
     vector<PrivateCards>* player_privates;
     shared_ptr<PackedStore> packedStore()const{return packed;}
-    void setPacked(shared_ptr<DealLayout> layout,vector<PrivateCards>* range);
+    void setPacked(shared_ptr<DealLayout> layout,vector<PrivateCards>* range,bool compactRiver);
 
 private:
     GameTreeNodeType getType() override;

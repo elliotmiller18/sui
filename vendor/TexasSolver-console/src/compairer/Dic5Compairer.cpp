@@ -5,7 +5,10 @@
 
 #include "compairer/Dic5Compairer.h"
 
+#include <array>
+#include <charconv>
 #include <climits>
+#include <cstring>
 #include <numeric>
 #include <random>
 #include <utility>
@@ -22,6 +25,64 @@ Dic5Compairer::Dic5Compairer(string dic_dir, int lines)
     denseRanks.assign(2598960, UINT16_MAX);
   else
     cardslong2rank.reserve(expected);
+
+  // Written for Sui. Decode fixed-width tokens directly from a bounded
+  // stream buffer. Preserve the same dense index and duplicate checks.
+  if (sui::options.dense && sui::options.bulkRanks) {
+    std::array<int8_t, 256 * 256> ids;
+    ids.fill(-1);
+    for (int card = 0; card < 52; ++card) {
+      auto text = Card::intCard2Str(card);
+      ids[text[0] * 256 + text[1]] = card;
+    }
+    vector<char> buffer(128 * 1024);
+    size_t offset = 0, count = 0;
+    do {
+      input.read(buffer.data() + offset, buffer.size() - offset);
+      const auto size = offset + input.gcount();
+      size_t start = 0;
+      while (start < size) {
+        auto line = buffer.data() + start;
+        const char *end =
+            static_cast<const char *>(memchr(line, '\n', size - start));
+        if (!end && !input.eof())
+          break;
+        if (!end)
+          end = buffer.data() + size;
+        start = end - buffer.data() + (end != buffer.data() + size);
+        if (end > line && end[-1] == '\r')
+          --end;
+        if (end - line < 16 || line[14] != ',')
+          throw runtime_error("Malformed evaluator dictionary row");
+        uint64_t mask = 0;
+        for (int i = 0; i < 15; i += 3) {
+          int card = ids[uint8_t(line[i]) * 256 + uint8_t(line[i + 1])];
+          if (card < 0 || (i && line[i - 1] != '-'))
+            throw runtime_error("Invalid evaluator card");
+          mask |= uint64_t(1) << card;
+        }
+        uint16_t rank;
+        auto parsed = std::from_chars(line + 15, end, rank);
+        if (parsed.ec != std::errc{} || parsed.ptr != end ||
+            rank == UINT16_MAX || __builtin_popcountll(mask) != 5)
+          throw runtime_error("Invalid evaluator dictionary hand or rank");
+        auto &slot = denseRanks[denseIndex(mask)];
+        if (slot != UINT16_MAX)
+          throw runtime_error("Repeated dictionary hand");
+        slot = rank;
+        ++count;
+      }
+      offset = size - start;
+      if (offset == buffer.size() || input.bad() ||
+          (input.fail() && !input.eof()))
+        throw runtime_error("Invalid evaluator dictionary stream");
+      if (offset)
+        memmove(buffer.data(), buffer.data() + start, offset);
+    } while (!input.eof());
+    if (count != expected)
+      throw runtime_error("Incomplete evaluator dictionary");
+    return;
+  }
 
   string line;
   progressbar bar(lines / 1000);

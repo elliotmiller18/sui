@@ -62,6 +62,9 @@ func parseRange(_ text: String) throws -> [String: Double] {
     guard !result.isEmpty else { throw Failure("Range file is empty") }
     return result
 }
+func rangeText(_ range: [String: Double]) -> String {
+    range.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ",")
+}
 // Written for Sui by us: keep old library filenames compatible with the HJ label.
 func position(_ text: String) -> String {
     switch text.uppercased() {

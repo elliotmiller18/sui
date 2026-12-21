@@ -1,6 +1,7 @@
 import AppKit
 
 final class SolveLibraryView: RangeOverlay {
+    var beforeLoad: (@escaping (Bool) -> Void) -> Void = { $0(true) }
     private let cache: SolveCache
     private var entries: [SavedSolve]
     private let studies: [HandStudy]
@@ -55,7 +56,8 @@ final class SolveLibraryView: RangeOverlay {
         }
         for study in studies where study.players == players && (study.streets.isEmpty == (phase.selectedSegment == 0)) {
             let seats = study.handoff.map { "\($0.oopSeat) vs \($0.ipSeat)" } ?? ""
-            add(study.name, detail: seats) { try self.onStudy(study) }
+            let locked = (try? study.activeLine().contains { $0.input.isLocked }) == true
+            add(study.name, detail: locked ? seats + " · Node locked" : seats) { try self.onStudy(study) }
         }
         if phase.selectedSegment == 1 {
             let referenced = Set(studies.flatMap { $0.streets.map { $0.solveID } })
@@ -65,15 +67,20 @@ final class SolveLibraryView: RangeOverlay {
                 let count = max(2, seats.count)
                 guard count == players else { continue }
                 let input = entry.manifest.input
-                add(input.board.map(cardDisplay).joined(separator: " "), detail: "\(input.oopSeat) vs \(input.ipSeat)") { try self.onOpen(entry) }
+                add(input.board.map(cardDisplay).joined(separator: " "), detail: "\(input.oopSeat) vs \(input.ipSeat)" + (input.isLocked ? " · Node locked" : "")) { try self.onOpen(entry) }
             }
         }
         if commands.isEmpty { rows.addArrangedSubview(NSTextField(labelWithString: "No saved solves")) }
     }
     @objc private func loadItem(_ sender: NSButton) {
         guard commands.indices.contains(sender.tag) else { return }
-        do { try commands[sender.tag](); dismiss() }
-        catch { message.stringValue = String(describing: error); message.textColor = .systemOrange }
+        let load = commands[sender.tag]
+        let confirm = phase.selectedSegment == 1 ? beforeLoad : { $0(true) }
+        confirm { [weak self] allowed in
+            guard let self, allowed else { return }
+            do { try load(); self.dismiss() }
+            catch { self.message.stringValue = String(describing: error); self.message.textColor = .systemOrange }
+        }
     }
     @objc private func importSolve() {
         guard let window = window else { return }
@@ -88,14 +95,35 @@ final class SolveLibraryView: RangeOverlay {
 
 // Category selection filters reusable source decisions; it never constrains the destination seat.
 final class RangePresetPicker: RangeOverlay, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    enum Field: String {
+        case name, position, rake, players, created
+
+        func display(_ value: String) -> String {
+            guard self == .players else { return value }
+            return value == "2" ? "Heads-up" : "\(value)-max"
+        }
+    }
+
     final class Category {
         let title: String
-        let rake: String?
-        let players: Int?
-        let position: String?
+        let filters: [Field: String]
         var children: [Category] = []
-        init(_ title: String, rake: String? = nil, players: Int? = nil, position: String? = nil) {
-            self.title=title; self.rake=rake; self.players=players; self.position=position
+        var rake: String? { filters[.rake] }
+        var players: Int? { filters[.players].flatMap { Int($0) } }
+        var position: String? { filters[.position] }
+
+        init(_ title: String, filters: [Field: String] = [:]) {
+            self.title = title
+            self.filters = filters
+        }
+
+        @discardableResult func add(_ field: Field, _ value: String) -> Category {
+            if let child = children.first(where: { $0.filters[field] == value }) { return child }
+            var path = filters
+            path[field] = value
+            let child = Category(field.display(value), filters: path)
+            children.append(child)
+            return child
         }
     }
     struct Entry {
@@ -105,42 +133,62 @@ final class RangePresetPicker: RangeOverlay, NSOutlineViewDataSource, NSOutlineV
         let profile: PreflopRangeProfile?
         let key: String?
         let scenario: String?
+        var decisionTags: PreflopRangeDecisionTags? { key.flatMap { profile?.decisionTags(for: $0) } }
         var createdAt: Date? { profile?.createdAt }
+
+        func value(_ field: Field) -> String {
+            switch field {
+            case .name: return name
+            case .position: return scope.position
+            case .rake: return scope.stakes
+            case .players: return String(scope.players)
+            case .created: return createdAt.map { RangePresetPicker.dateFormat.string(from: $0) } ?? "—"
+            }
+        }
     }
     let categories = NSOutlineView(), ranges = NSTableView()
+    let selectedName = NSTextField(wrappingLabelWithString: "")
     private(set) var roots: [Category] = []
     private(set) var entries: [Entry] = []
     private(set) var visibleEntries: [Entry] = []
+    private(set) var filters: [Field: NSPopUpButton] = [:]
+    private var syncingCategory = false
+    private static let filterFields: [Field] = [.rake, .players, .position]
+    private static let rakeOptions = ["NL50", "NL500", "Unraked"]
     private let makePreflop: (Int, String) throws -> Preflop
     private let apply: ([String:[Double]], String, PreflopRangeProfile?, String?) throws -> Void
     private let load = NSButton(title: "Load", target: nil, action: nil)
+    private let showDefaults = NSButton(checkboxWithTitle: "Show default ranges", target: nil, action: nil)
     private var selectedEntry: Entry?
     private var mixes = [String:[Double]]()
     private static let dateFormat: DateFormatter = { let value=DateFormatter(); value.dateStyle = .short; value.timeStyle = .none; return value }()
-    init(players: Int, stakes: String = "NL50", profiles: [PreflopRangeProfile], makePreflop: @escaping (Int, String) throws -> Preflop,
+    init(players: Int, stakes: String = "NL50", position: String? = nil,
+         profiles: [PreflopRangeProfile], makePreflop: @escaping (Int, String) throws -> Preflop,
          apply: @escaping ([String:[Double]], String, PreflopRangeProfile?, String?) throws -> Void) {
         self.makePreflop=makePreflop; self.apply=apply
-        super.init(title: "Load range", width: 964)
+        super.init(title: "Load range", width: 1044)
+        let tableSizes = Array((2...9).reversed())
         roots = [Category("All ranges")]
-        for rake in ["NL50", "NL500", "Unraked"] {
-            let root=Category(rake, rake: rake)
-            for count in stride(from: 9, through: 2, by: -1) {
-                let table=Category(count == 2 ? "Heads-up" : "\(count)-max", rake: rake, players: count)
-                table.children=Preflop.seats(for: count).map { Category($0,rake: rake,players: count,position: $0) }
-                root.children.append(table)
-                if rake == "NL500" && count != 6 { continue }
-                for position in Preflop.seats(for: count) {
+        for rake in Self.rakeOptions {
+            let root = Category(rake, filters: [.rake: rake])
+            for count in tableSizes {
+                let table = root.add(.players, String(count))
+                let seats = Preflop.seats(for: count)
+                for (seatIndex, position) in seats.enumerated() {
+                    table.add(.position, position)
+                    if rake == "NL500" && count != 6 { continue }
                     let scope=PreflopRangeScope(players: count,position: position,stakes: rake)
-                    let seatIndex=Preflop.seats(for: count).firstIndex(of: position)!
-                    var scenarios=[String]()
-                    if rake == "Unraked" { scenarios=["Manual"] }
-                    else {
-                        if seatIndex < count-1 { scenarios.append("Opening decision") }
-                        if seatIndex > 0 { scenarios.append("Facing a raise") }
-                        if seatIndex < count-1 { scenarios.append("Facing a reraise") }
+                    func addDefault(_ scenario: String) {
+                        entries.append(Entry(id: "\(rake)/\(count)/\(position)/\(scenario)",
+                                             name: rake == "Unraked" ? "Blank range" : "GTO · \(scenario)",
+                                             scope: scope, profile: nil, key: nil, scenario: scenario))
                     }
-                    for scenario in scenarios {
-                        entries.append(Entry(id: "\(rake)/\(count)/\(position)/\(scenario)", name: rake == "Unraked" ? "Blank range" : "GTO · \(scenario)", scope: scope, profile: nil, key: nil, scenario: scenario))
+                    if rake == "Unraked" {
+                        addDefault("Manual")
+                    } else {
+                        if seatIndex < count - 1 { addDefault("Opening decision") }
+                        if seatIndex > 0 { addDefault("Facing a raise") }
+                        if seatIndex < count - 1 { addDefault("Facing a reraise") }
                     }
                 }
             }
@@ -148,18 +196,23 @@ final class RangePresetPicker: RangeOverlay, NSOutlineViewDataSource, NSOutlineV
         }
         for profile in profiles {
             for key in profile.decisions.keys.sorted() {
-                entries.append(Entry(id: profile.id.uuidString+"/"+key, name: profile.name + (key.isEmpty ? "" : " · "+key.replacingOccurrences(of: "_",with: " ")), scope: profile.scope, profile: profile, key: key, scenario: nil))
+                entries.append(Entry(id: profile.id.uuidString+"/"+key, name: profile.name + (key.isEmpty ? "" : " · "+key.replacingOccurrences(of: "_",with: " ")),
+                                     scope: profile.scope, profile: profile, key: key, scenario: nil))
             }
         }
-        let categoryColumn=NSTableColumn(identifier: .init("category")); categoryColumn.width=430
+        let categoryColumn=NSTableColumn(identifier: .init("category")); categoryColumn.width=211
         categories.addTableColumn(categoryColumn); categories.outlineTableColumn=categoryColumn
         categories.headerView=nil; categories.rowHeight=27; categories.indentationPerLevel=16
         categories.style = .sourceList; categories.backgroundColor = .clear
         categories.dataSource=self; categories.delegate=self
         categories.setAccessibilityLabel("Range categories")
-        for (key,title,width) in [("name","Name",155.0),("rake","Rake",64.0),("players","Table",64.0),("position","Position",70.0),("created","Created",92.0)] {
-            let column=NSTableColumn(identifier: .init(key)); column.title=title; column.width=width; column.minWidth=48
-            column.sortDescriptorPrototype=NSSortDescriptor(key: key,ascending: key != "created")
+        let columns: [(Field, String, CGFloat)] = [
+            (.name, "Name", 405), (.position, "Position", 88), (.rake, "Rake", 75),
+            (.players, "Table", 86), (.created, "Created", 90)
+        ]
+        for (field, title, width) in columns {
+            let column=NSTableColumn(identifier: .init(field.rawValue)); column.title=title; column.width=width; column.minWidth=48
+            column.sortDescriptorPrototype=NSSortDescriptor(key: field.rawValue,ascending: field != .created)
             ranges.addTableColumn(column)
         }
         ranges.rowHeight=29; ranges.usesAlternatingRowBackgroundColors=true
@@ -167,31 +220,115 @@ final class RangePresetPicker: RangeOverlay, NSOutlineViewDataSource, NSOutlineV
         ranges.dataSource=self; ranges.delegate=self; ranges.target=self; ranges.doubleAction = #selector(commit)
         ranges.setAccessibilityLabel("Ranges")
         ranges.sortDescriptors=[NSSortDescriptor(key: "name",ascending: true)]
-        func scroll(_ view: NSView) -> NSScrollView {
+        func scroll(_ view: NSView, width: CGFloat, height: CGFloat) -> NSScrollView {
             let scroll=NSScrollView(); scroll.hasVerticalScroller=true; scroll.hasHorizontalScroller=true; scroll.autohidesScrollers=true
             scroll.drawsBackground=false; scroll.borderType = .lineBorder; scroll.documentView=view
-            scroll.widthAnchor.constraint(equalToConstant: 450).isActive=true
-            scroll.heightAnchor.constraint(equalToConstant: 390).isActive=true
+            scroll.widthAnchor.constraint(equalToConstant: width).isActive=true
+            scroll.heightAnchor.constraint(equalToConstant: height).isActive=true
             return scroll
         }
-        let panes=NSStackView(views: [scroll(categories),scroll(ranges)]); panes.spacing=16; panes.alignment = .top
+        let allSeats = Preflop.seats(for: 9)
+        let filterRow = NSStackView()
+        filterRow.spacing = 10
+        let options: [(Field, String, [String])] = [
+            (.rake, "Rake", Self.rakeOptions), (.players, "Table", tableSizes.map { String($0) }),
+            (.position, "Position", allSeats)
+        ]
+        for (field, title, values) in options {
+            let popup = NSPopUpButton()
+            popup.setAccessibilityLabel(title)
+            popup.target = self; popup.action = #selector(filtersChanged)
+            filters[field] = popup
+            setOptions(values, for: field)
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: 11); label.textColor = .secondaryLabelColor
+            let group = NSStackView(views: [label, popup])
+            group.orientation = .vertical; group.alignment = .leading; group.spacing = 2
+            filterRow.addArrangedSubview(group)
+        }
+        selectedName.font = .systemFont(ofSize: 13, weight: .medium)
+        selectedName.isSelectable = true
+        let results = NSStackView(views: [filterRow, scroll(ranges, width: 764, height: 345), selectedName])
+        results.orientation = .vertical; results.alignment = .leading; results.spacing = 8
+        NSLayoutConstraint.activate([
+            selectedName.widthAnchor.constraint(equalToConstant: 764),
+            selectedName.heightAnchor.constraint(equalToConstant: 36)
+        ])
+        let panes=NSStackView(views: [scroll(categories, width: 216, height: 440), results])
+        panes.spacing=16; panes.alignment = .top
         panel.addArrangedSubview(panes)
+        showDefaults.target = self; showDefaults.action = #selector(reloadEntries)
+        panel.addArrangedSubview(showDefaults)
         load.target=self; load.action = #selector(commit); _ = buttons(apply: load)
         categories.reloadData()
-        if let root=roots.first(where: { $0.rake == stakes }) {
-            categories.expandItem(root)
-            if let table=root.children.first(where: { $0.players == players }) {
-                categories.expandItem(table); categories.selectRowIndexes(IndexSet(integer: categories.row(forItem: table)),byExtendingSelection: false)
-            }
-        }
-        reloadEntries()
+        selectFilter(.rake, stakes)
+        selectFilter(.players, String(players))
+        updateSeatOptions()
+        selectFilter(.position, position)
+        filtersChanged()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { (item as? Category)?.children.count ?? roots.count }
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { (item as? Category)?.children[index] ?? roots[index] }
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { !(item as! Category).children.isEmpty }
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? { cell((item as! Category).title) }
-    func outlineViewSelectionDidChange(_ notification: Notification) { reloadEntries() }
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !syncingCategory else { return }
+        let category = categories.item(atRow: categories.selectedRow) as? Category
+        selectFilter(.players, category?.filters[.players])
+        updateSeatOptions()
+        for field in Self.filterFields where field != .players { selectFilter(field, category?.filters[field]) }
+        reloadEntries()
+    }
+    private func setOptions(_ values: [String], for field: Field) {
+        guard let popup = filters[field] else { return }
+        let titles = ["Any"] + values.map(field.display)
+        guard popup.itemTitles != titles else { return }
+        let selected = popup.selectedItem?.representedObject as? String
+        popup.removeAllItems()
+        popup.addItem(withTitle: "Any")
+        for value in values {
+            popup.addItem(withTitle: field.display(value))
+            popup.lastItem?.representedObject = value
+        }
+        selectFilter(field, selected)
+    }
+    private func updateSeatOptions() {
+        let players = (filters[.players]?.selectedItem?.representedObject as? String).flatMap { Int($0) }
+        let seats = Preflop.seats(for: players ?? 9)
+        setOptions(seats, for: .position)
+    }
+    private func selectFilter(_ field: Field, _ value: String?) {
+        guard let popup = filters[field] else { return }
+        let index = popup.itemArray.firstIndex { ($0.representedObject as? String) == value }
+        popup.selectItem(at: index ?? 0)
+    }
+    private var activeFilters: [Field: String] {
+        filters.compactMapValues { $0.selectedItem?.representedObject as? String }
+    }
+    @objc private func filtersChanged() {
+        updateSeatOptions()
+        syncingCategory = true
+        let activeFilters = self.activeFilters
+        var category = roots[0]
+        var children = roots
+        for field in Self.filterFields {
+            guard let filter = activeFilters[field],
+                  let child = children.first(where: { $0.filters[field] == filter }) else { break }
+            category = child
+            children = child.children
+            if !children.isEmpty { categories.expandItem(child) }
+        }
+        let row = categories.row(forItem: category)
+        if row >= 0 && category.filters == activeFilters {
+            categories.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            categories.scrollRowToVisible(row)
+        } else {
+            categories.deselectAll(nil)
+        }
+        syncingCategory = false
+        reloadEntries()
+    }
     private func cell(_ text: String) -> NSView {
         let label=NSTextField(labelWithString: text); label.font = .systemFont(ofSize: 12)
         label.lineBreakMode = .byTruncatingTail; label.toolTip=text
@@ -199,39 +336,33 @@ final class RangePresetPicker: RangeOverlay, NSOutlineViewDataSource, NSOutlineV
     }
     func numberOfRows(in tableView: NSTableView) -> Int { visibleEntries.count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard visibleEntries.indices.contains(row) else { return nil }
-        let entry=visibleEntries[row], value: String
-        switch tableColumn?.identifier.rawValue {
-        case "rake": value=entry.scope.stakes
-        case "players": value=entry.scope.players == 2 ? "HU" : "\(entry.scope.players)-max"
-        case "position": value=entry.scope.position
-        case "created": value=entry.createdAt.map { Self.dateFormat.string(from: $0) } ?? "—"
-        default: value=entry.name
-        }
-        return cell(value)
+        guard visibleEntries.indices.contains(row),
+              let field = tableColumn.flatMap({ Field(rawValue: $0.identifier.rawValue) }) else { return nil }
+        return cell(field.display(visibleEntries[row].value(field)))
     }
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) { reloadEntries() }
     func tableViewSelectionDidChange(_ notification: Notification) { prepareSelection() }
-    func reloadEntries() {
+    @objc private func reloadEntries() {
         let selectedID=selectedEntry?.id
-        let filter=categories.item(atRow: categories.selectedRow) as? Category
+        let includeDefaults = showDefaults.state == .on
+        let activeFilters = self.activeFilters
         visibleEntries=entries.filter { entry in
-            (filter?.rake == nil || filter?.rake == entry.scope.stakes) &&
-            (filter?.players == nil || filter?.players == entry.scope.players) &&
-            (filter?.position == nil || filter?.position == entry.scope.position)
+            (includeDefaults || entry.profile != nil) &&
+            activeFilters.allSatisfy { field, value in entry.value(field) == value }
         }
         visibleEntries.sort { a,b in
             for descriptor in ranges.sortDescriptors {
                 let result: ComparisonResult
                 switch descriptor.key {
                 case "players": result=a.scope.players == b.scope.players ? .orderedSame : (a.scope.players < b.scope.players ? .orderedAscending : .orderedDescending)
-                case "rake": result=a.scope.stakes.localizedStandardCompare(b.scope.stakes)
                 case "position":
                     let aa=Preflop.seats(for: a.scope.players).firstIndex(of: a.scope.position) ?? 0
                     let bb=Preflop.seats(for: b.scope.players).firstIndex(of: b.scope.position) ?? 0
                     result=aa == bb ? a.scope.position.localizedStandardCompare(b.scope.position) : (aa < bb ? .orderedAscending : .orderedDescending)
                 case "created": result=(a.createdAt ?? .distantPast).compare(b.createdAt ?? .distantPast)
-                default: result=a.name.localizedStandardCompare(b.name)
+                default:
+                    let field = descriptor.key.flatMap(Field.init(rawValue:)) ?? .name
+                    result = a.value(field).localizedStandardCompare(b.value(field))
                 }
                 if result != .orderedSame { return descriptor.ascending ? result == .orderedAscending : result == .orderedDescending }
             }
@@ -244,8 +375,15 @@ final class RangePresetPicker: RangeOverlay, NSOutlineViewDataSource, NSOutlineV
     }
     private func prepareSelection() {
         mixes=[:]; selectedEntry=nil; message.stringValue=""; load.isEnabled=false
+        selectedName.stringValue = ""
+        selectedName.toolTip = nil
+        if visibleEntries.isEmpty {
+            message.stringValue = showDefaults.state == .on ? "No ranges in this category" : "No saved ranges in this category"
+        }
         guard visibleEntries.indices.contains(ranges.selectedRow) else { return }
         let entry=visibleEntries[ranges.selectedRow]; selectedEntry=entry
+        selectedName.stringValue = entry.profile?.name ?? entry.name
+        selectedName.toolTip = entry.name
         do {
             if let profile=entry.profile, let key=entry.key { mixes=profile.decisions[key] ?? [:] }
             else if entry.scope.stakes == "Unraked" { mixes=Dictionary(uniqueKeysWithValues: hands.map { ($0,[1.0,0,0,0]) }) }
@@ -299,7 +437,10 @@ final class ActiveRangesEditor: RangeOverlay {
     private let stakes: String
     private let makePreflop: (Int, String) throws -> Preflop
     private let onSave: (String,[String:Double],String,PreflopRangeProfile?,String?,Int) throws -> Void
-    private struct Origin: Equatable { let profile: PreflopRangeProfile; let key: String; let category: Int }
+    private let pendingPresets: [String: StartingRangePresetDraft]
+    var onApplyPresets: (([String: StartingRangePresetDraft]) -> Void)?
+    var skipUnchangedApply = false
+    private typealias Origin = StartingRangePresetDraft.Origin
     private var origins = [String:Origin]()
     private struct EditState: Equatable {
         let ranges: [String:[String:Double]]
@@ -329,14 +470,19 @@ final class ActiveRangesEditor: RangeOverlay {
     override func undoRangeEdit() { if let state = editHistory.undo() { restore(state) } }
     override func redoRangeEdit() { if let state = editHistory.redo() { restore(state) } }
     private let onApply: ([String:[String:Double]]) throws -> Void
-    init(ranges: [String:[String:Double]], players: Int, stakes: String = "NL50", profiles: [PreflopRangeProfile], makePreflop: @escaping (Int, String) throws -> Preflop,
+    init(ranges: [String:[String:Double]], pendingPresets: [String: StartingRangePresetDraft] = [:], showsLoadControls: Bool = true, players: Int, stakes: String = "NL50", profiles: [PreflopRangeProfile], makePreflop: @escaping (Int, String) throws -> Preflop,
          onSave: @escaping (String,[String:Double],String,PreflopRangeProfile?,String?,Int) throws -> Void, onApply: @escaping ([String:[String:Double]]) throws -> Void) {
+        self.pendingPresets = pendingPresets.filter { seat, draft in
+            ranges[seat]?.filter { $0.value != 0 } == draft.range.filter { $0.value != 0 }
+        }
+        origins = self.pendingPresets.compactMapValues(\.origin)
         self.ranges = ranges; self.originalRanges = ranges; self.players = players; self.stakes = stakes; self.profiles = profiles; self.makePreflop = makePreflop; self.onSave = onSave; self.onApply = onApply
         super.init(title: "Player ranges")
         player.addItems(withTitles: ranges.keys.sorted()); player.target = self; player.action = #selector(changePlayer)
         sourceAction.addItems(withTitles: ["Raise", "Call / Limp", "Continue"])
         savePresetButton.target=self; savePresetButton.action = #selector(savePreset)
-        let tools = NSStackView(views: [player, sourceAction, savePresetButton, NSButton(title: "Load range", target: self, action: #selector(loadPreset))]); tools.spacing = 8; panel.addArrangedSubview(tools)
+        let load = NSButton(title: "Load range", target: self, action: #selector(loadPreset))
+        let tools = NSStackView(views: showsLoadControls ? [player, sourceAction, savePresetButton, load] : [player, savePresetButton]); tools.spacing = 8; panel.addArrangedSubview(tools)
         grid.widthAnchor.constraint(equalToConstant: 412).isActive = true; grid.heightAnchor.constraint(equalToConstant: 412).isActive = true
         grid.allowsGroupSelection = true
         grid.onSelect = { [weak self] _ in self?.selectionChanged() }
@@ -373,16 +519,18 @@ final class ActiveRangesEditor: RangeOverlay {
         message.stringValue = ""
         showWeight()
     }
+    private func needsPresetSave(for seat: String) -> Bool {
+        let current = ranges[seat] ?? [:]
+        return (pendingPresets[seat] != nil || !sameRange(current, originalRanges[seat] ?? [:])) &&
+            !(savedRanges[seat].map { sameRange(current, $0) } ?? false) &&
+            !(reusableRanges[seat] ?? []).contains { sameRange(current, $0) }
+    }
     private func refresh() {
-        if let seat=player.titleOfSelectedItem {
-            let current=ranges[seat] ?? [:]
-            savePresetButton.isHidden = sameRange(current,originalRanges[seat] ?? [:]) ||
-                (savedRanges[seat].map { sameRange(current,$0) } ?? false) ||
-                (reusableRanges[seat] ?? []).contains { sameRange(current,$0) }
-        }
-        let values = ranges[player.titleOfSelectedItem ?? ""] ?? [:]
+        let seat = player.titleOfSelectedItem ?? ""
+        savePresetButton.isHidden = !needsPresetSave(for: seat)
+        let values = ranges[seat] ?? [:]
         let frequencies = Dictionary(uniqueKeysWithValues: hands.map { ($0, [values[$0] ?? 0, 1 - (values[$0] ?? 0)]) })
-        grid.chart = Chart(source: "", spot: Spot(id: "", position: player.titleOfSelectedItem ?? "", actions: []), note: "", actions: ["Included", "Unassigned"], frequencies: frequencies)
+        grid.chart = Chart(source: "", spot: Spot(id: "", position: seat, actions: []), note: "", actions: ["Included", "Unassigned"], frequencies: frequencies)
         showWeight()
     }
     private func groupWeight() -> Double {
@@ -419,33 +567,28 @@ final class ActiveRangesEditor: RangeOverlay {
         guard message.stringValue.isEmpty else { return }
         guard let content = superview, let seat = player.titleOfSelectedItem else { return }
         let category = sourceAction.indexOfSelectedItem
-        RangePresetPicker(players: players, stakes: stakes, profiles: profiles, makePreflop: makePreflop) { [weak self] mixes, name, profile, key in
+        RangePresetPicker(players: players, stakes: stakes, position: seat, profiles: profiles, makePreflop: makePreflop) { [weak self] mixes, name, profile, key in
             guard let self = self else { return }
-            let before = self.editState()
-            if let profile = profile, let key = key {
-                self.origins[seat] = Origin(profile: profile,key: key,category: category)
-            } else { self.origins[seat] = nil }
-            self.ranges[seat] = mixes.mapValues { mix in category == 0 ? mix[3] : (category == 1 ? mix[1] + mix[2] : 1 - mix[0]) }
-            self.reusableRanges[seat,default: []].append(self.ranges[seat]!)
-            let after = self.editState()
-            if before.ranges != after.ranges || before.origins != after.origins { self.editHistory.record(before: before, after: after) }
-            self.refresh()
+            self.performEdit {
+                self.origins[seat] = profile.flatMap { profile in key.map { Origin(profile: profile, key: $0, category: category) } }
+                let range = mixes.mapValues { mix in category == 0 ? mix[3] : (category == 1 ? mix[1] + mix[2] : 1 - mix[0]) }
+                self.ranges[seat] = range
+                self.reusableRanges[seat, default: []].append(range)
+            }
         }.present(in: content)
     }
     @objc private func savePreset() {
         commitWeight()
         guard message.stringValue.isEmpty, let seat = player.titleOfSelectedItem else { return }
+        guard needsPresetSave(for: seat) else { return }
         presentPresetSave(for: seat) { _ in }
     }
     private func presentPresetSave(for seat: String, completion: @escaping (Bool) -> Void) {
         guard let content = superview, let range = ranges[seat] else { completion(false); return }
         var origin = origins[seat]
         if let source = origin {
-            let alert = NSAlert(); alert.messageText = "Edit saved range?"; alert.informativeText = source.profile.name
-            alert.addButton(withTitle: "Edit range"); alert.addButton(withTitle: "New range"); alert.addButton(withTitle: "Cancel")
-            let choice = alert.runModal()
-            if choice == .alertThirdButtonReturn { completion(false); return }
-            if choice == .alertSecondButtonReturn { origin = nil }
+            guard let editOriginal = chooseSavedRangeTarget(source.profile.name) else { completion(false); return }
+            if !editOriginal { origin = nil }
         }
         let editor = RangeNameEditor(value: origin?.profile.name ?? "", title: "Save \(seat) range") { [weak self] name in
             guard let self = self else { throw Failure("Range editor closed") }
@@ -455,24 +598,33 @@ final class ActiveRangesEditor: RangeOverlay {
         editor.onFinish = completion
         editor.present(in: content)
     }
+    private func applyRanges() throws {
+        try onApply(ranges)
+        let pending = ranges.filter { needsPresetSave(for: $0.key) }
+        onApplyPresets?(Dictionary(uniqueKeysWithValues: pending.map { seat, range in
+            (seat, StartingRangePresetDraft(range: range, origin: origins[seat]))
+        }))
+        dismissWithoutPrompt()
+    }
+    private func confirmApply(completion: @escaping (Bool) -> Void) {
+        if skipUnchangedApply && !hasUnsavedChanges { dismissWithoutPrompt(); completion(true); return }
+        do { try applyRanges(); completion(true) }
+        catch { message.stringValue = String(describing: error); completion(false) }
+    }
     @objc private func commit() {
         commitWeight()
         guard message.stringValue.isEmpty else { return }
-        do { try onApply(ranges); dismissWithoutPrompt() }
-        catch { message.stringValue = String(describing: error) }
+        confirmApply { _ in }
     }
     override func saveDraftForExit(completion: @escaping (Bool) -> Void) {
         commitWeight()
         guard message.stringValue.isEmpty else { completion(false); return }
-        let changed = ranges.keys.sorted().filter {
-            let seat=$0, current=ranges[seat] ?? [:]
-            return !sameRange(current, originalRanges[seat] ?? [:]) && !(savedRanges[seat].map { sameRange(current,$0) } ?? false) &&
-                !(reusableRanges[seat] ?? []).contains { sameRange(current,$0) }
+        let changed = ranges.keys.sorted().filter { seat in
+            needsPresetSave(for: seat) && !sameRange(ranges[seat] ?? [:], originalRanges[seat] ?? [:])
         }
         func saveNext(_ index: Int) {
             guard index < changed.count else {
-                do { try onApply(ranges); dismissWithoutPrompt(); completion(true) }
-                catch { message.stringValue = String(describing: error); completion(false) }
+                confirmApply(completion: completion)
                 return
             }
             presentPresetSave(for: changed[index]) { saved in

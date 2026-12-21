@@ -5,7 +5,8 @@ import Foundation
     static func main() throws {
         let home=URL(fileURLWithPath: CommandLine.arguments[1])
         let work=URL(fileURLWithPath: CommandLine.arguments[2])
-        try runSolver(home: home,input: work.appendingPathComponent("input.txt"),output: work.appendingPathComponent("run"),
+        let script = try String(contentsOf: work.appendingPathComponent("input.txt"), encoding: .utf8)
+        try runSolver(home: home,script: script,output: work.appendingPathComponent("run"),
                       control: SolverControl(),announce: false,storageBudgetGiB: 0.5,livePreview: true)
     }
 }

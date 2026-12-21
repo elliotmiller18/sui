@@ -51,11 +51,11 @@ public:
 private:
     bool policyMode = false;
     unordered_map<const GameTreeNode*, json> policyValues;
-    vector<float> bestResponse(shared_ptr<GameTreeNode> node, int player, const vector<vector<float>>& reach_probs, uint64_t board,int deal);
-    vector<float> chanceBestReponse(shared_ptr<ChanceNode> node, int player, const vector<vector<float>>& reach_probs, uint64_t current_board,int deal);
-    vector<float> actionBestResponse(shared_ptr<ActionNode> node, int player, const vector<vector<float>>& reach_probs, uint64_t board,int deal);
-    vector<float> terminalBestReponse(shared_ptr<TerminalNode> node, int player, const vector<vector<float>>& reach_probs, uint64_t board,int deal);
-    vector<float> showdownBestResponse(shared_ptr<ShowdownNode> node, int player, const vector<vector<float>>& reach_probs,uint64_t board,int deal);
+    vector<float> bestResponse(shared_ptr<GameTreeNode> node, int player, const vector<float>& opponentReach, uint64_t board,int deal);
+    vector<float> chanceBestReponse(shared_ptr<ChanceNode> node, int player, const vector<float>& opponentReach, uint64_t current_board,int deal);
+    vector<float> actionBestResponse(shared_ptr<ActionNode> node, int player, const vector<float>& opponentReach, uint64_t board,int deal);
+    vector<float> terminalBestReponse(shared_ptr<TerminalNode> node, int player, const vector<float>& opponentReach, uint64_t board,int deal);
+    vector<float> showdownBestResponse(shared_ptr<ShowdownNode> node, int player, const vector<float>& opponentReach,uint64_t board,int deal);
     int color_iso_offset[52 * 52 * 2][4];
     GameTreeNode::GameRound split_round;
 };

@@ -27,9 +27,9 @@ enum PostflopBetSize: String, Codable, CaseIterable {
     }
 }
 let defaultPostflopBetSizes: [PostflopBetSize] = [.third, .oneAndHalf]
-let postflopSizes = defaultPostflopBetSizes.map { (percent: $0.percent!, label: $0.title + " pot") }
 
 let suits = Array("cdhs").map(String.init)
+private let holdemDeck = ranks.flatMap { rank in suits.map { rank + $0 } }
 func cards(_ text: String) throws -> [String] {
     let result = text.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
     for card in result {
@@ -47,21 +47,48 @@ func comboHand(_ combo: String) throws -> String {
     return try canonical(c[0] + c[2] + (c[0] == c[2] ? "" : (c[1] == c[3] ? "s" : "o")))[0]
 }
 func expandRange(_ range: [String: Double], board: [String]) throws -> [String: Double] {
-    let deck = ranks.flatMap { rank in suits.map { rank + $0 } }.filter { !board.contains($0) }
+    let deck = holdemDeck.filter { !board.contains($0) }
     var result = [String: Double]()
     for i in 0..<deck.count {
         for j in (i+1)..<deck.count {
             let combo = deck[i] + deck[j]
-            if let weight = try range[comboKey(combo)] ?? range[comboHand(combo)], weight > 0 { result[comboKey(combo)] = weight }
+            let key = comboKey(combo)
+            if let weight = try range[key] ?? range[comboHand(combo)], weight > 0 { result[key] = weight }
         }
     }
     return result
 }
+// Callers pass exact combos already filtered for the board and positive reach.
+func hasCompatibleHands(_ ip: [String: Double], _ oop: [String: Double]) -> Bool {
+    ip.keys.contains { combo in
+        let cards = Set(comboCards(combo))
+        return oop.keys.contains { cards.isDisjoint(with: comboCards($0)) }
+    }
+}
+struct NodeLock: Codable, Equatable {
+    let path: [String]
+    let hand: String
+    let actions: [String]
+    let combos: [String]
+    let mix: [Double]
+}
+
 struct PostflopInput: Codable {
+    var nodeLocks: [NodeLock]?
+    var isLocked: Bool { !(nodeLocks ?? []).isEmpty }
+    static let targetExploitability = 2
+    static let iterationLimit = 200
     var actionHistory = [HandHistoryAction]()
     var betSizes = defaultPostflopBetSizes
     var raiseLimit = 2
     var storageBudgetGiB = defaultSolverStorageBudgetGiB
+    // Older saved setups and direct CLI calls inherit the launch options.
+    var lowMemory: Bool?
+    var solverOptions: String {
+        let flags = launchSolverOptions
+        guard let lowMemory, lowMemory != usesCompactRiver(flags) else { return flags }
+        return lowMemory ? "safe,compact-river" : flags + ",no-compact-river"
+    }
     let board: [String]
     let pot: Double
     let stack: Double
@@ -75,26 +102,32 @@ struct PostflopInput: Codable {
         guard (3...5).contains(self.board.count) else { throw Failure("Enter a flop, turn or river board (3–5 cards)") }
         guard let p = Double(pot), p.isFinite, p > 0, let s = Double(stack), s.isFinite, s > 0 else { throw Failure("Pot and effective stack must be positive BB amounts") }
         self.pot = p; self.stack = s
-        func read(_ value: String) throws -> [String: Double] {
-            let path = (value as NSString).expandingTildeInPath
-            return try parseRange(FileManager.default.fileExists(atPath: path) ? String(contentsOfFile: path, encoding: .utf8) : value)
-        }
-        self.ip = try read(ip); self.oop = try read(oop)
+        self.ip = try Self.readRange(ip); self.oop = try Self.readRange(oop)
         let a = try expandRange(self.ip, board: self.board), b = try expandRange(self.oop, board: self.board)
-        guard a.keys.contains(where: { ac in b.keys.contains { Set(comboCards(ac)).isDisjoint(with: comboCards($0)) } }) else { throw Failure("Ranges have no compatible hands on this board") }
+        guard hasCompatibleHands(a, b) else { throw Failure("Ranges have no compatible hands on this board") }
+    }
+    static func readRange(_ value: String) throws -> [String: Double] {
+        let path = (value as NSString).expandingTildeInPath
+        return try parseRange(FileManager.default.fileExists(atPath: path) ? String(contentsOfFile: path, encoding: .utf8) : value)
     }
     init(board: [String], pot: Double, stack: Double, ip: [String: Double], oop: [String: Double], seats: [String]) {
         self.board = board; self.pot = pot; self.stack = stack
         self.ip = ip; self.oop = oop; self.ipSeat = seats[0]; self.oopSeat = seats[1]
     }
-    func script() -> String {
-        func rangeText(_ value: [String: Double]) -> String {
-            value.keys.sorted().filter { value[$0]! > 0 }.map { "\($0):\(value[$0]!)" }.joined(separator: ",")
+    func script(describeStreet: Bool = false) -> String {
+        var lines = ["set_pot \(pot)", "set_effective_stack \(stack)", "set_board \(board.joined(separator: ","))",
+                     "set_range_ip \(rangeText(ip.filter { $0.value > 0 }))", "set_range_oop \(rangeText(oop.filter { $0.value > 0 }))"]
+        if let locks = nodeLocks, !locks.isEmpty {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            let sorted = locks.sorted { $0.path == $1.path ? $0.hand < $1.hand : $0.path.lexicographicallyPrecedes($1.path) }
+            // Reject an unencodable lock at the console boundary as an invalid command payload.
+            let payload = (try? encoder.encode(sorted)).map { String(decoding: $0, as: UTF8.self) } ?? "invalid"
+            lines.append("set_node_locks " + payload)
         }
-        var lines = ["set_pot \(pot)", "set_effective_stack \(stack)", "set_board \(board.joined(separator: ","))", "set_range_ip \(rangeText(ip))", "set_range_oop \(rangeText(oop))"]
+        let sizes = betSizes.compactMap(\.percent).map { String(format: "%.8g", $0) }.joined(separator: ",")
         for player in ["ip", "oop"] {
             for street in ["flop", "turn", "river"] {
-                let sizes = betSizes.compactMap { $0.percent }.map { String(format: "%.8g", $0) }.joined(separator: ",")
                 if !sizes.isEmpty {
                     for action in ["bet", "raise", "donk"] { lines.append("set_bet_sizes \(player),\(street),\(action),\(sizes)") }
                 }
@@ -104,66 +137,151 @@ struct PostflopInput: Codable {
         // Solve future play, but export only this street. Re-solve after a card is chosen.
         // Written for Sui by us: use a 2% exploitability target for interactive solves.
         // Written for Sui by us: upstream counts the opening bet as 1.
-        lines += ["set_allin_threshold 1", "set_raise_limit \(raiseLimit + 1)", "build_tree", "set_thread_num \(min(4, ProcessInfo.processInfo.activeProcessorCount))", "set_accuracy 2", "set_max_iteration 200", "set_print_interval 10", "set_use_isomorphism 0", "start_solve", "set_dump_rounds 1", "dump_result result.json"]
+        lines += ["set_allin_threshold 1", "set_raise_limit \(raiseLimit + 1)"]
+        if describeStreet { return (lines + ["describe_street result.json"]).joined(separator: "\n") + "\n" }
+        lines += ["build_tree", "set_thread_num \(min(4, ProcessInfo.processInfo.activeProcessorCount))", "set_accuracy \(Self.targetExploitability)", "set_max_iteration \(Self.iterationLimit)", "set_print_interval 10", "set_use_isomorphism 0", "start_solve", "set_dump_rounds 1", "dump_result result.json"]
         return lines.joined(separator: "\n") + "\n"
     }
 }
-struct SolverStrategy: Decodable { let actions: [String]; let strategy: [String: [Double]] }
+struct StreetDecision: Decodable {
+    let player: Int
+    let actions: [String]
+    let children: [String: StreetDecision]
+
+    func validate() throws {
+        guard (0...1).contains(player), !actions.isEmpty, Set(children.keys).isSubset(of: Set(actions)) else {
+            throw Failure("Invalid decision in betting tree")
+        }
+        for child in children.values { try child.validate() }
+    }
+}
+
+func describeStreet(_ input: PostflopInput, home: URL, control: SolverControl? = nil) throws -> StreetDecision {
+    let output = FileManager.default.temporaryDirectory.appendingPathComponent("sui-tree-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: output) }
+    try runSolver(home: home, script: input.script(describeStreet: true), output: output, seconds: 30,
+                  control: control, announce: false, describeStreet: true, options: input.solverOptions)
+    let tree = try JSONDecoder().decode(StreetDecision.self, from: Data(contentsOf: output.appendingPathComponent("result.json")))
+    try tree.validate()
+    return tree
+}
+
+struct SolverStrategy: Decodable {
+    let actions: [String]
+    let strategy: [String: [Double]]
+
+    func validate(_ vector: [Double]) throws {
+        guard vector.count == actions.count,
+              vector.allSatisfy({ (0...1.00001).contains($0) }),
+              abs(vector.reduce(0, +) - 1) < 0.001 else {
+            throw Failure("Invalid solver frequencies")
+        }
+    }
+}
 struct SolverNode: Decodable {
     let node_type: String
     let player: Int?
     let actions: [String]?
     let strategy: SolverStrategy?
     let childrens: [String: SolverNode]?
-    let dealcards: [String: SolverNode]?
+
+    // Exports can come from an imported file, including child nodes reached by replay.
+    var decision: (player: Int, strategy: SolverStrategy)? {
+        guard node_type == "action_node", let player = player, (0...1).contains(player),
+              let strategy = strategy, !strategy.actions.isEmpty, strategy.actions == actions else { return nil }
+        return (player, strategy)
+    }
 }
 final class Postflop {
     let input: PostflopInput
     private(set) var node: SolverNode
-    private(set) var board: [String]
+    var board: [String] { input.board }
     private(set) var pot: Double
     private(set) var remaining: [Double]
     private var committed = [0.0, 0.0]
     private var reach: [[String: Double]]
     private(set) var ending: String?
     private(set) var actionHistory: [HandHistoryAction]
+    private(set) var decisionPath = [String]()
+
+    // Also check imported setups against the actual export before showing them as locked.
+    private static func validateLocks(_ locks: [NodeLock], root: SolverNode) throws {
+        var seen = [[String]: Set<String>]()
+        for lock in locks {
+            var node = root
+            for action in lock.path {
+                guard let child = node.childrens?[action] else { throw Failure("Missing locked decision") }
+                node = child
+            }
+            guard let strategy = node.decision?.strategy, strategy.actions == lock.actions,
+                  seen[lock.path, default: []].insert(lock.hand).inserted,
+                  lock.mix.count == lock.actions.count, lock.mix.allSatisfy({ (0...1).contains($0) }),
+                  abs(lock.mix.reduce(0,+)-1) < 0.000001 else { throw Failure("Invalid saved node lock") }
+            let rows = try strategy.strategy.filter { try comboHand($0.key) == lock.hand }
+            guard !rows.isEmpty, rows.keys.map(comboKey).sorted() == lock.combos.sorted(),
+                  rows.values.allSatisfy({ vector in
+                      vector.count == lock.mix.count && zip(vector, lock.mix).allSatisfy { abs($0 - $1) < 0.000001 }
+                  }) else { throw Failure("Saved strategy does not match its node lock") }
+        }
+    }
+
+    func lock(for hand: String) -> NodeLock? {
+        input.nodeLocks?.first { $0.path == decisionPath && $0.hand == hand }
+    }
+
+    func inputForLock(hand: String, mix: [Double]?) throws -> PostflopInput {
+        guard ending == nil, let decision = node.decision else { throw Failure("Select a postflop decision") }
+        var locks = (input.nodeLocks ?? []).filter { $0.path != decisionPath || $0.hand != hand }
+        if let mix = mix {
+            guard mix.count == actions.count, mix.allSatisfy({ (0...1).contains($0) }),
+                  abs(mix.reduce(0,+)-1) < 0.000001 else { throw Failure("Action percentages must total 100%") }
+            let combos = try decision.strategy.strategy.keys.filter { try comboHand($0) == hand }.map(comboKey).sorted()
+            guard !combos.isEmpty else { throw Failure("Hand unavailable at this decision") }
+            locks.append(NodeLock(path: decisionPath, hand: hand, actions: actions, combos: combos, mix: mix))
+        }
+        var request = input
+        request.nodeLocks = locks.isEmpty ? nil : locks
+        return request
+    }
     let resultPath: String
     let convergence: String
     let seats: [String]
-    let betSizes: [PostflopBetSize]
-    let raiseLimit: Int
-    let storageBudgetGiB: Double
+    var betSizes: [PostflopBetSize] { input.betSizes }
+    var raiseLimit: Int { input.raiseLimit }
+    var storageBudgetGiB: Double { input.storageBudgetGiB }
     var actor: String { seats[node.player == 0 ? 0 : 1] }
     var needsCard: Bool { ending == nil && remaining.allSatisfy { $0 > 0.001 } && board.count < 5 && node.node_type == "chance_node" }
     var actions: [String] { ending == nil ? (node.actions ?? []) : [] }
+
+    private func ranges(afterDealing card: String) -> [[String: Double]] {
+        reach.map { $0.filter { $0.value > 0 && !comboCards($0.key).contains(card) } }
+    }
     var nextCards: [String] {
-        guard needsCard, board.count < 5 else { return [] }
-        return ranks.flatMap { rank in suits.map { rank + $0 } }.filter { card in
+        guard needsCard else { return [] }
+        return holdemDeck.filter { card in
             guard !board.contains(card) else { return false }
-            let ip = reach[0].filter { $0.value > 0 && !comboCards($0.key).contains(card) }
-            let oop = reach[1].filter { $0.value > 0 && !comboCards($0.key).contains(card) }
-            return ip.keys.contains { a in oop.keys.contains { Set(comboCards(a)).isDisjoint(with: comboCards($0)) } }
+            let ranges = ranges(afterDealing: card)
+            return hasCompatibleHands(ranges[0], ranges[1])
         }.sorted()
     }
-    init(input: PostflopInput, output: URL, preview: Bool = false) throws {
+    init(input: PostflopInput, output: URL, preview: Data? = nil) throws {
         self.input = input
         self.actionHistory = input.actionHistory
-        self.raiseLimit = input.raiseLimit
-        self.storageBudgetGiB = input.storageBudgetGiB
-        self.betSizes = input.betSizes
         self.seats = [input.ipSeat, input.oopSeat]
-        self.node = try JSONDecoder().decode(SolverNode.self, from: Data(contentsOf: output.appendingPathComponent(preview ? "preview.json" : "result.json")))
-        guard node.node_type == "action_node", node.strategy != nil else { throw Failure("Result does not contain a decision strategy") }
-        self.board = input.board; self.pot = input.pot; self.remaining = [input.stack, input.stack]
+        let data = try preview ?? Data(contentsOf: output.appendingPathComponent("result.json"))
+        self.node = try JSONDecoder().decode(SolverNode.self, from: data)
+        guard node.decision != nil else { throw Failure("Result does not contain a decision strategy") }
+        if preview == nil, let locks = input.nodeLocks { try Self.validateLocks(locks, root: node) }
+        self.pot = input.pot; self.remaining = [input.stack, input.stack]
         self.reach = try [expandRange(input.ip, board: input.board), expandRange(input.oop, board: input.board)]
         self.resultPath = output.path
-        let log = preview ? "" : ((try? String(contentsOf: output.appendingPathComponent("solver.log"), encoding: .utf8)) ?? "")
-        convergence = log.components(separatedBy: .newlines).last { $0.hasPrefix("Total exploitability ") }.map { $0.replacingOccurrences(of: "precent", with: "%") } ?? "Convergence unavailable; inspect solver.log."
+        let log = preview != nil ? "" : ((try? String(contentsOf: output.appendingPathComponent("solver.log"), encoding: .utf8)) ?? "")
+        convergence = SolverProgress(lines: log.components(separatedBy: .newlines)).convergenceLine ?? "Convergence unavailable; inspect solver.log."
     }
     // v0.2.0 exports BET and RAISE amounts as additional chips, not raise-to totals.
     func label(_ action: String) -> String {
         let parts = action.split(separator: " ")
-        guard parts.count == 2, let amount = Double(parts[1]), let player = node.player else { return action.capitalized }
+        guard parts.count == 2, let amount = Double(parts[1]), let player = node.decision?.player else { return action.capitalized }
         let allin = abs(amount - remaining[player]) < 0.001
         // Written for Sui by us: exported raises include the call, then the
         // chosen fraction of the pot after calling. Keep all-in independent of size.
@@ -177,14 +295,15 @@ final class Postflop {
     }
     func currentChart() throws -> Chart? {
         guard ending == nil, !needsCard else { return nil }
-        guard let strategy = node.strategy, let player = node.player, (0...1).contains(player), strategy.actions == node.actions else { throw Failure("Incomplete solver decision") }
+        guard let (player, strategy) = node.decision else { throw Failure("Incomplete solver decision") }
         let count = strategy.actions.count
         var totals = [String: Double](), vectors = [String: [Double]]()
         var comboVectors = [String: [Double]]()
         for (combo, vector) in strategy.strategy {
-            guard vector.count == count, vector.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1.00001 }), abs(vector.reduce(0,+) - 1) < 0.001 else { throw Failure("Invalid solver frequencies") }
+            try strategy.validate(vector)
             let key = comboKey(combo), weight = reach[player][key] ?? 0
-            guard weight > 0, !comboCards(combo).contains(where: { board.contains($0) }) else { continue }
+            // Reach contains only board-compatible combos from the starting range.
+            guard weight > 0 else { continue }
             comboVectors[key] = vector
             let hand = try comboHand(combo)
             totals[hand, default: 0] += weight
@@ -199,25 +318,28 @@ final class Postflop {
         return Chart(source: "TexasSolver · \(actor) to act", spot: Spot(id: board.joined(separator: " "), position: actor, actions: []), note: "Reach-weighted suit average. Gray hands are outside the current range.\n\(convergence)", actions: actions.map(label), frequencies: vectors, comboWeights: totals, comboFrequencies: comboVectors, comboReach: reach[player], board: board)
     }
     func advance(_ action: String) throws {
-        guard let strategy = node.strategy, let index = actions.firstIndex(of: action), let player = node.player else { throw Failure("Action is unavailable") }
+        guard ending == nil, let (player, strategy) = node.decision,
+              let index = strategy.actions.firstIndex(of: action) else { throw Failure("Action is unavailable") }
         let next = node.childrens?[action]
         let calledAllIn = action == "CALL" && remaining[player] - (committed[1-player] - committed[player]) <= 0.001
         let terminal = action == "FOLD" || calledAllIn || ((action == "CALL" || action == "CHECK") && board.count == 5 && next == nil)
         guard next != nil || terminal else { throw Failure("Missing continuation in solver output") }
         var conditioned = [String: Double]()
         for (combo, vector) in strategy.strategy {
-            guard vector.indices.contains(index) else { throw Failure("Invalid solver strategy") }
+            try strategy.validate(vector)
             let key = comboKey(combo)
-            conditioned[key] = (reach[player][key] ?? 0) * vector[index]
+            if let weight = reach[player][key] { conditioned[key] = weight * vector[index] }
         }
         let parts = action.split(separator: " ")
         let payment: Double
         if action == "CALL" { payment = committed[1-player] - committed[player] }
-        else if parts.count == 2, let amount = Double(parts[1]) { payment = amount }
-        else { payment = 0 }
+        else if action == "CHECK" || action == "FOLD" { payment = 0 }
+        else if parts.count == 2, parts[0] == "BET" || parts[0] == "RAISE", let amount = Double(parts[1]) { payment = amount }
+        else { throw Failure("Invalid solver action: \(action)") }
         guard payment >= -0.001, payment <= remaining[player] + 0.001 else { throw Failure("Unsupported solver amount format (expected TexasSolver v0.2.0)") }
         let street = board.count == 3 ? "Flop" : (board.count == 4 ? "Turn" : "River")
         actionHistory.append(HandHistoryAction(street: street, board: board, seat: seats[player], action: label(action), amountBB: payment > 0 ? payment : nil))
+        decisionPath.append(action)
         reach[player] = conditioned
         committed[player] += payment; remaining[player] -= payment; pot += payment
         if action == "FOLD" { ending = "Hand ended — \(seats[1-player]) wins." }
@@ -228,11 +350,7 @@ final class Postflop {
     func rewound(to actionCount: Int) throws -> Postflop {
         guard (input.actionHistory.count...actionHistory.count).contains(actionCount) else { throw Failure("Decision belongs to another street") }
         let restored = try Postflop(input: input, output: URL(fileURLWithPath: resultPath))
-        while restored.actionHistory.count < actionCount {
-            let recorded = actionHistory[restored.actionHistory.count]
-            guard let action = restored.actions.first(where: { restored.label($0) == recorded.action }) else { throw Failure("Saved action is unavailable") }
-            try restored.advance(action)
-        }
+        try restored.replay(Array(actionHistory.prefix(actionCount)))
         return restored
     }
     func replay(_ history: [HandHistoryAction]) throws {
@@ -243,64 +361,58 @@ final class Postflop {
         }
     }
     func nextStreetInput(_ card: String) throws -> PostflopInput {
-        guard needsCard, nextCards.contains(card), remaining.min()! > 0 else { throw Failure("Card unavailable for these ranges") }
-        func conditioned(_ range: [String: Double]) -> [String: Double] {
-            let filtered = range.filter { $0.value > 0 && !comboCards($0.key).contains(card) }
-            let maximum = filtered.values.max()!
-            return filtered.mapValues { $0 / maximum }
+        guard needsCard, holdemDeck.contains(card), !board.contains(card) else { throw Failure("Card unavailable for these ranges") }
+        let ranges = ranges(afterDealing: card)
+        guard hasCompatibleHands(ranges[0], ranges[1]) else { throw Failure("Card unavailable for these ranges") }
+        let normalized = ranges.map { range in
+            // A compatible deal guarantees positive reach in each range.
+            let maximum = range.values.max()!
+            return range.mapValues { $0 / maximum }
         }
         var input = PostflopInput(board: board + [card], pot: pot, stack: remaining.min()!,
-                             ip: conditioned(reach[0]), oop: conditioned(reach[1]), seats: seats)
+                                 ip: normalized[0], oop: normalized[1], seats: seats)
         input.actionHistory = actionHistory
         input.betSizes = betSizes
         input.raiseLimit = raiseLimit
         input.storageBudgetGiB = storageBudgetGiB
+        input.lowMemory = self.input.lowMemory
         return input
     }
 }
 
 func solvePostflop(_ input: PostflopInput, home: URL, output: URL, timeout: Double? = nil, control: SolverControl? = nil, livePreview: Bool = false) throws -> Postflop {
     guard (0...2).contains(input.raiseLimit) else { throw Failure("Raise limit must be between 0 and 2 per street") }
-    let request = FileManager.default.temporaryDirectory.appendingPathComponent("sui-request-" + UUID().uuidString + ".txt")
-    try input.script().write(to: request, atomically: true, encoding: .utf8)
-    defer { try? FileManager.default.removeItem(at: request) }
-    let outputExisted = FileManager.default.fileExists(atPath: output.path)
-    do { try runSolver(home: home, input: request, output: output, seconds: timeout, control: control, announce: false, storageBudgetGiB: input.storageBudgetGiB, livePreview: livePreview, setupData: Data(try json(input).utf8)) }
-    catch {
-        // Written for Sui by us: preserve failed requests without overwriting a
-        // previous solve if the caller mistakenly supplied an existing folder.
-        if !outputExisted {
-            try? json(input).write(to: output.appendingPathComponent("setup.json"), atomically: true, encoding: .utf8)
-        }
-        throw error
-    }
-    try json(input).write(to: output.appendingPathComponent("setup.json"), atomically: true, encoding: .utf8)
+    try runSolver(home: home, script: input.script(), output: output, seconds: timeout,
+                  control: control, announce: false, storageBudgetGiB: input.storageBudgetGiB,
+                  livePreview: livePreview, setupData: Data(try json(input).utf8), options: input.solverOptions)
     return try Postflop(input: input, output: output)
 }
 
 // Keep completed street exports while navigating. Never delete an imported solve.
 final class StreetSolveHistory {
-    struct Entry { let input: PostflopInput; let output: URL; let owned: Bool }
-    private(set) var entries = [Int: Entry]()
-    private var retained = [String: Entry]()
-    func matching(_ input: PostflopInput) -> Entry? {
-        guard let entry = retained[input.script()],
-              FileManager.default.fileExists(atPath: entry.output.appendingPathComponent("result.json").path) else { return nil }
-        return entry
+    struct Entry {
+        let input: PostflopInput
+        let output: URL
     }
+    private(set) var entries = [Int: Entry]()
+    private var ownedOutputs = Set<URL>()
+
     func discardDifferentFlop(_ input: PostflopInput) {
         guard input.board.count == 3, let old = entries[3],
               old.input.script() != input.script() else { return }
-        // Retain solves across resets; replace them only when a different flop setup is submitted.
-        for entry in retained.values where entry.owned { try? FileManager.default.removeItem(at: entry.output) }
-        entries.removeAll(); retained.removeAll()
+        // Only temporary run folders created by this session are eligible for cleanup.
+        for output in ownedOutputs { try? FileManager.default.removeItem(at: output) }
+        reset()
     }
     func remember(_ input: PostflopInput, output: URL, owned: Bool, preservingLater: Bool = false) {
         if !preservingLater {
             for key in Array(entries.keys) where key > input.board.count { entries.removeValue(forKey: key) }
         }
-        let entry = Entry(input: input, output: output, owned: owned)
-        entries[input.board.count] = entry; retained[input.script()] = entry
+        entries[input.board.count] = Entry(input: input, output: output)
+        if owned { ownedOutputs.insert(output) }
     }
-    func reset() { entries.removeAll(); retained.removeAll() }
+    func reset() {
+        entries.removeAll()
+        ownedOutputs.removeAll()
+    }
 }

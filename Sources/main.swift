@@ -13,7 +13,7 @@ Sui — native preflop range viewer + TexasSolver runner
 postflop solves a 1/3 and 1.5x pot tree (capped at all-in) and opens its clickable result.
 Solves have no time limit unless --timeout is supplied.
 --solver-optimizations baseline|safe|memory|all|FLAG,... selects experimental solver paths.
-Omit it for baseline; SUI_SOLVER_OPTIMIZATIONS also works when launching the app.
+The default is safe. SUI_SOLVER_OPTIMIZATIONS also works when launching the app.
 Range arguments accept file paths or range text (e.g. AA,AKs).
 
 view/export options:
@@ -52,7 +52,9 @@ func main() throws {
     if command == "solve" {
         guard let home = options["--solver-home"].map(url) ?? defaultSolver(), let input = options["--input"], let output = options["--out"] else { throw Failure("solve requires --input FILE --out NEW_DIR and a solver installation") }
         let seconds = try solveTimeout()
-        try runSolver(home: home, input: url(input), output: url(output), seconds: seconds); return
+        let script = try String(contentsOf: url(input), encoding: .utf8)
+        try runSolver(home: home, script: script, output: url(output), seconds: seconds)
+        return
     }
     if command == "postflop" {
         guard let home = options["--solver-home"].map(url) ?? defaultSolver(),

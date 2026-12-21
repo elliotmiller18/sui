@@ -73,6 +73,7 @@ struct TaskParams{
 
 class PCfrSolver:public Solver {
 public:
+    void installLocks(const json& locks);
     PCfrSolver(shared_ptr<GameTree> tree,
             vector<PrivateCards> range1 ,
             vector<PrivateCards> range2,
@@ -91,8 +92,9 @@ public:
             int num_threads
     );
     void train() override;
-    json dumps(bool with_status,int depth);
+    json dumps(bool with_status,int depth) override;
 private:
+    json lockSpecification;
     vector<vector<PrivateCards>> ranges;
     shared_ptr<DealLayout> dealLayouts[2][3];
     vector<PrivateCards> range1;

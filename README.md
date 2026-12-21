@@ -92,9 +92,10 @@ source asset is a ~6.4 MiB compressed lookup table. The initial Git commit
 contains old uncompressed tables and a sample strategy output; deleting them
 from the current tree does not remove them from existing Git history.
 
-Solver implementation experiments can be selected with
-`./build/sui view --solver-optimizations safe` (exact layout/traversal changes)
-or `memory` (also rounds cumulative strategy storage). Omit the option for the
-baseline. See [solver optimization options](docs/solver-optimization-experiments.md)
+The bundled engine defaults to `safe`, with full-precision packed state and
+the standard exploitability checks. Use `./build/sui view --solver-optimizations baseline`
+for the legacy layout or `memory` to round stored average strategies to bfloat16.
+See [solver optimization options](docs/solver-optimization-experiments.md)
 for individual switches, accuracy tradeoffs, checkpoint/resume and the profiling
-harness. File-backed state is an explicit experiment, not a hard RAM cap.
+harness. For large flops and turns, [compact river averages](docs/solver-river-storage.md)
+reduce RAM usage while keeping learning regrets at full precision.

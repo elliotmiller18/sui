@@ -13,7 +13,7 @@ gitignored and holds local profiling reports and experiment data.
   import and matching-request reuse. Identity includes effective exact ranges,
   board, pot, stacks, tree settings, solver/data fingerprints and implementation
   options. Saved packages survive resets and new flops. See [solve cache](solve-cache.md).
-- [ ] **Node locking.** Fix an opponent's action frequencies for selected hands
+- [x] **Node locking.** Fix an opponent's action frequencies for selected hands
   at a decision, then re-solve the remaining unlocked strategy. Support partial
   locks, validate frequencies, and clearly distinguish locked solutions from
   ordinary equilibrium solves. Include locks in saved setups and cache identity.

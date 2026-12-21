@@ -6,6 +6,51 @@ not an OS-evictable cache. Saved solves survive resets, new flops and app restar
 The library can browse/open packages and import completed run directories.
 Original imported directories are copied, never moved or deleted.
 
+## What a save writes
+
+The GUI requests `set_dump_rounds 1` in both normal and Low memory mode.
+Each new street export includes the betting decisions for that street,
+including alternative bets, raises and responses. A chance node marks where
+a card is needed. It contains no strategies for the possible next cards.
+Choosing a card solves or reuses a package for that board and its conditioned
+ranges. Solving more branches can therefore grow the library.
+
+The desktop writes a hand record automatically after each archived street and
+subsequent action. Save solve updates that record and its name. It can also
+archive a temporary result if the initial archive failed. Unmodified strategy
+packages are shared across saves and matching requests. Explicit imports
+preserve the source export as supplied, including any extra streets it contains.
+
+### Small hand measurement
+
+[The storage regression](../tests/solve-storage.swift) plays a standalone
+Low memory hand with T9s against JTs,43s, a 6 BB pot, 4 BB behind, one
+third-pot size, no re-raises and checks on each street. Each strategy had
+four decision nodes. The flop and turn each ended at three chance markers
+with zero child cards. These are logical file sizes from one test run.
+
+| Board | Iterations | Strategy JSON bytes | Package bytes including strategy |
+| --- | ---: | ---: | ---: |
+| Qs 8d 7h | 11 | 2,698 | 6,786 |
+| Qs 8d 7h 2c | 21 | 3,102 | 8,779 |
+| Qs 8d 7h 2c 3s | 11 | 2,472 | 8,007 |
+
+The three packages and a 2,978-byte hand record totaled 26,550 bytes.
+Saving, renaming, reopening, rewinding and repeating the flop left the package
+contents, file identifiers and modification times unchanged. The repeated
+flop created a new hand record pointing to the existing strategy.
+Larger ranges, additional actions and embedded preflop profiles increase
+these sizes. Log lengths vary. File lengths measure neither filesystem
+allocation nor physical SSD writes.
+
+Before streaming, the same hand replaced a temporary preview file 43 times.
+The GUI now sends those frames over a pipe and keeps the latest complete
+frame in RAM. It still writes progress logs, setup and completed results.
+In a separate one-thread, 11-iteration comparison, normal and Low memory
+flop exports each matched their respective prior engine outputs byte for
+byte. The engine fingerprint changes with the build, so older packages
+still open explicitly but can miss automatic matching.
+
 ## Full-hand studies
 
 The user-facing Save solve / Load solve library also stores one versioned JSON
@@ -39,12 +84,12 @@ fingerprint. It includes:
 - Bet sizes, re-raise cap and all generated solver-script settings, including
   accuracy, iterations, threads, isomorphism and export depth.
 - SHA-256 of the console executable, lookup tables and bundled OpenMP runtime,
-  plus the effective implementation/precision selection.
+  plus the effective implementation/precision selection. Low memory uses
+  `safe,compact-river` and has a separate identity from the default `safe`.
 
 RAM budget, seat names and action-history display labels are not strategic
 inputs. A cache hit uses the new request's labels/history when displaying it;
-the stored package retains its original study context. Node locks or other
-future solver settings must enter the canonical request before reuse is allowed.
+the stored package retains its original study context. The canonical request includes node locks, keyed by street action path and hand class, with the exact combos, legal actions and fixed frequencies.
 
 Hashing is streamed and remembered while engine/data file signatures stay
 unchanged. Lookup reads manifests rather than loading every strategy tree.
@@ -69,8 +114,10 @@ The root strategy and setup are verified before opening or reusing a result.
 Parent links restore earlier streets without assuming that another solve of the
 same board belongs to the current hand.
 
-Publication copies only completed export files to a hidden staging directory,
-then atomically renames it. It never copies resource links, preview frames,
+Publication stages completed files in a hidden directory, then atomically
+renames it. The archive requests copy-on-write file clones where supported
+and falls back to ordinary copies on other volumes or filesystems. An edit
+to an import source cannot alter the archive. It never copies resource links, preview frames,
 solver checkpoints or memory-mapped training arrays. Incomplete/failed/cancelled
 runs are not promoted. Temporary run data is removed only after a successful
 archive. A failed archive leaves the usable temporary result and displays the

@@ -87,7 +87,27 @@ void split(const string& s, char c,
 }
 
 
+// Export only decision metadata. There is no evaluator or training state in this tree.
+static json describeStreet(const shared_ptr<GameTreeNode>& node) {
+    auto decision = dynamic_pointer_cast<ActionNode>(node);
+    if (!decision) return nullptr;
+    json actions = json::array(), children = json::object();
+    for (size_t i = 0; i < decision->getActions().size(); ++i) {
+        auto action = decision->getActions()[i].toString();
+        actions.push_back(action);
+        auto child = describeStreet(decision->getChildrens()[i]);
+        if (!child.is_null()) children[action] = std::move(child);
+    }
+    return {{"player", decision->getPlayer()}, {"actions", actions}, {"children", children}};
+}
+
 void CommandLineTool::processCommand(string input) {
+    const string prefix = "set_node_locks ";
+    if (input.compare(0, prefix.size(), prefix) == 0) {
+        ps.nodeLocks = json::parse(input.substr(prefix.size()));
+        if (!ps.nodeLocks.is_array()) throw runtime_error("Expected an array of node locks");
+        return;
+    }
     vector<string> contents;
     split(input,' ',contents);
     if(contents.size() == 0) contents = {input};
@@ -143,8 +163,15 @@ void CommandLineTool::processCommand(string input) {
         this->allin_threshold = stof(paramstr);
     }else if(command == "set_thread_num"){
         this->thread_number = stoi(paramstr);
-    }else if(command == "build_tree"){
-        this->ps.build_game_tree(oop_commit,ip_commit,current_round,raise_limit,small_blind,big_blind,stack,*gtbs.get(),allin_threshold);
+    }else if(command == "build_tree" || command == "describe_street"){
+        const bool describe = command == "describe_street";
+        streetDescriptionOnly = describe;
+        this->ps.build_game_tree(oop_commit,ip_commit,current_round,raise_limit,small_blind,big_blind,stack,*gtbs.get(),allin_threshold,describe);
+        if (describe) {
+            ofstream output(paramstr);
+            output << describeStreet(ps.getGameTree()->getRoot());
+            if (!output) throw runtime_error("Could not write street tree");
+        }
     }else if(command == "set_raise_limit"){
         // Written for Sui by us: expose the engine's existing raise-depth bound
         // so memory requirements can be measured before choosing an abstraction.
@@ -158,6 +185,7 @@ void CommandLineTool::processCommand(string input) {
     }else if(command == "set_print_interval"){
         this->print_interval = stoi(paramstr);
     }else if(command == "start_solve"){
+        if (!ps.getGameTree() || streetDescriptionOnly) throw runtime_error("Build a full tree before solving");
         cout << "<<<START SOLVING>>>" << endl;
         this->ps.train(
                 this->range_ip,
