@@ -10,7 +10,7 @@ Unused upstream GUI images, duplicate lookup resources, tests and Python/gtest d
 ## Allocation cleanup — written for Sui by us
 PCfrSolver moves returned chance utilities into results, borrows ordinary chance/action result vectors (copies only for suit permutations), removes the duplicate action-utility matrix, allocates regrets only for the updating player, and reuses a call-local opponent reach buffer across sequential actions. BestResponse removes its unused per-card reach cache/copy and reuses call-local reach matrices across sequential actions. DiscountedCfrTrainable computes each updated strategy probability directly at its use rather than allocating a temporary strategy vector. Arithmetic order and recursion/parallel ownership are preserved. Every changed code block is marked “Written for Sui by us”.
 
-The app now requests2% exploitability for interactive solves; thread limit remains4, isomorphism remains disabled by the app. The historical allocation comparison used a saved pre-change binary; that machine-local fixture is not part of the shareable repository. Current regression checks run through scripts/test.sh.
+The app now requests2% exploitability for interactive solves; the thread limit was4 until December 22, isomorphism remains disabled by the app. The historical allocation comparison used a saved pre-change binary; that machine-local fixture is not part of the shareable repository. Current regression checks run through scripts/test.sh.
 
 ## Postflop fractional sizes — written for Sui by us
 
@@ -68,7 +68,7 @@ as 1; this translation preserves the UI's bet → raise → reraise semantics.
 The underlying console's raw 0–4 setting remains available to low-level inputs.
 
 2026-11 performance experiments add an opt-in `--optimizations` switch (or
-`SUI_SOLVER_OPTIMIZATIONS`). The current default is `safe`. Select `baseline` for the legacy storage and evaluator. Individual
+`SUI_SOLVER_OPTIMIZATIONS`). The current default is `flat`. Select `baseline` for the legacy storage and evaluator. Individual
 flags preserve separate A/B paths for fixed stack accumulators, scalar payoff
 access, cached masks, typed dispatch, discount coefficients, traversal scratch,
 streamed opponent utility sums, dense evaluator lookup, indexed immutable rank
@@ -136,8 +136,8 @@ player updates, and processes groups of four hands on Apple Silicon.
 Compact rank records include both blocker IDs. Fold correction indices
 are built once. Best response propagates only opponent reach. Workers
 share outer card branches and aggregate in deck order. These changes keep
-the checkpoint representation and training schedule. The default uses
-`safe`, including the bounded text dictionary reader. See the
+the checkpoint representation and training schedule. The `safe`
+preset includes them and the bounded text dictionary reader. See the
 [profile and test results](../../docs/solver-performance.md).
 
 December 19 adds `--optimizations safe,compact-river` and `--plan-storage 1`.
@@ -145,3 +145,14 @@ The engine keeps trainables in RAM. Future river averages optionally use
 byte cumulative probabilities, reconstructed on evaluation. The manifest
 records this representation for checkpoint compatibility. See
 [river storage](../../docs/solver-river-storage.md) for measurements.
+
+December 21 adds `dead-leaf` and `live-hands` to `safe`. Leaves skip opponent
+hands with zero reach, which only ever contributed +0. Checkpoint format and
+results are unchanged. See the [option guide](../../docs/solver-optimization-experiments.md).
+
+December 22 adds the flat engine (`FlatSolver`) and makes `flat` the default.
+It replaces the recursive traversal, training state, best response and policy
+EVs, and supports node locks, checkpoints and compact river averages. `safe`
+keeps the recursive engine unchanged. Flat checkpoints record the engine, so
+the two kinds cannot be mixed. `PCfrSolver` now receives node locks at
+construction. See the [flat engine](../../docs/solver-flat.md).

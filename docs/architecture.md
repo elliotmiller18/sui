@@ -32,8 +32,10 @@ at 8 GiB. A typed storage-limit error carries the exact estimate into a
 Cancel/retry sheet; retry explicitly raises the limit to the required whole
 GiB and resubmits the same input in a new directory. The RAM budget is saved in
 setup.json, carried between streets and remembered in the UI. Other scratch allocations are not included in that
-estimate. Solves target 2% exploitability with up to four threads and 200
-iterations. Current defaults disable suit isomorphism.
+estimate. Solves target 2% exploitability with up to 200 iterations.
+The thread preference defaults to eight and reaches the solver only in the launched
+script. `PostflopInput.script()` keeps its original thread line because saved solves
+are identified by that text. Current defaults disable suit isomorphism.
 
 The runner creates each output directory exclusively so simultaneous requests
 cannot overwrite one another. Live progress, completed solves and the cache use
@@ -96,8 +98,8 @@ renders compact cells with native percentage tooltips and accessibility labels.
 
 The console engine also has opt-in implementation experiments selected by
 `--optimizations` or `SUI_SOLVER_OPTIMIZATIONS`. Sui forwards its optional
-`--solver-optimizations` selection to child solvers. The default is `safe` in
-the engine and in cache identity. Exact and reduced-precision presets, checkpoint format, compact
+`--solver-optimizations` selection to child solvers. The default is `flat` in
+the engine and in cache identity. See the [flat engine](solver-flat.md). Exact and reduced-precision presets, checkpoint format, compact
 river averages and benchmarking commands are documented in
 [solver-optimization-experiments.md](solver-optimization-experiments.md).
 

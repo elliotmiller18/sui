@@ -2,7 +2,10 @@
 
 ## Results on Apple Silicon, December 18, 2026
 
-Use the full-precision default for routine solves. The largest repeatable CPU
+This study covers the recursive `safe` engine, which was the default until
+December 22. The [flat engine](solver-flat.md) replaced it.
+
+The largest repeatable CPU
 gains came from the specialized packed updates and leaf scoring. Most of the
 flop RAM reduction comes from enabling the existing packed representation.
 The new implementation used about the same peak memory as the old `safe`
@@ -91,6 +94,30 @@ points. Its smaller footprint came with a longer solve.
 | Static card assignment | 43.28 | 156.4 | 1677 | 1.666310 |
 | Rounded averages | 48.87 | 181.6 | 1269 | 1.666304 |
 | Legacy layout | 84.61 | 291.6 | 2438 | 1.666310 |
+
+### Skipping absent opponent hands, December 21, 2026
+
+After some training, 59–74% of the opponent hands visited at CFR leaves had
+zero reach, and 3–19% of leaves had no opponent hand at all. `dead-leaf`
+returns immediately from those leaves. `live-hands` shortens the opponent list
+elsewhere. Both are in `safe`. Median CPU cycles for the whole process, four
+workers, relative to `safe,no-dead-leaf,no-live-hands` in the same binary:
+
+| Fixture | Iterations | Runs each | `dead-leaf` | Both |
+| --- | ---: | ---: | ---: | ---: |
+| srp-turn | 41 | 4 | −3% | −12% |
+| tight-flop | 5 | 3 | −16% | −18% |
+| shortstack-flop | 3 | 2 | −15% | −19% |
+
+Cycles replace elapsed time here because other programs were using the
+machine. The counts include startup and the first best response, where few
+hands are absent. The flops stopped after a few iterations, so these are not
+time-to-target results. Exports and printed exploitabilities were identical.
+
+Using the shorter list at every leaf was rejected. It slowed showdowns, where
+rank comparisons cost more than the additions saved, and slowed the first best
+response, where most hands are live. A synthetic leaf benchmark set the cutoffs.
+On folds with 70% of hands absent, the shorter list took about half the time.
 
 ## What was measured
 

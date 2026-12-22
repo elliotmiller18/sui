@@ -167,6 +167,7 @@ pie, fields and surrounding spacing do not resize with selection length.
 | Dice in the picker | Reroll locally on each street, including in flop lock setup. Continue accepts the selection | Cancel keeps the previous board |
 | RAM retry sheet | Explicitly increased budget + same request | Cancel keeps setup available to adjust |
 | Low memory | Toggle for the next solve. The RAM budget and completed strategies stay unchanged | A cancelled retry retains the selection |
+| Threads | Choose 1 to this Mac's core count for the next solve. Remembered at once | Loading a solve or changing street keeps the current choice |
 
 Opening an overlay transfers focus into it and blocks workspace commands.
 Dismissing it refreshes command availability against the restored workspace.
@@ -211,6 +212,7 @@ A proposal becomes Implemented only after code and verification exist.
 | D08 | Implemented 2026-12-08 | Lock scope | Apply one action mix to the selected hand class at the current postflop decision. Each street stores its own locks. |
 | D11 | Implemented | Protect solve exits | Offer to name or update a changed solve even after automatic saving. Discard skips explicit saving and leaves previous records intact. Resolve range drafts first. |
 | D12 | Implemented | Keep the last solve available | Repeated Preflop clicks, new preflop actions, setup changes and cancelled or failed replacements preserve the solved streets. A successful new or loaded strategy replaces the previous one. |
+| D13 | Implemented 2026-12-22 | Thread count | A picker beside Re-raises, default 8. A preference for this Mac rather than a solve setting, because results do not depend on it. Like Re-raises, it has no command ID. |
 
 ### Save and exit ordering
 

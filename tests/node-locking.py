@@ -47,7 +47,8 @@ with tempfile.TemporaryDirectory() as tmp:
     bet = next(a for a in ip["actions"] if a.startswith("BET"))
     facing = ip["childrens"][bet]
     root_lock = lock(root, [], "CHECK")
-    for flags in ["baseline", "safe"]:
+    engines = ["baseline", "safe", "flat", "flat,compact-river"]
+    for flags in engines:
         for action, expected_bet in [("FOLD", 1), ("CALL", 0)]:
             reply = lock(facing, ["CHECK", bet], action)
             tree = solve(folder, [root_lock, reply], flags)
@@ -62,14 +63,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert next(iter(preview["strategy"]["strategy"].values())) == mixed["mix"]
     # Both hands reach the same response. Only AA must fold; the unlocked set calls.
     reply = lock(facing, ["CHECK", bet], "FOLD")
-    tree = solve(folder, [dict(root_lock, combos=["AcAh", "QdQc"]), reply], oop="AhAc,QdQc")
-    responses = tree["childrens"]["CHECK"]["childrens"][bet]["strategy"]["strategy"]
     call = facing["actions"].index("CALL")
-    for combo, mix in responses.items():
-        if combo.startswith("Q"):
-            assert mix[call] > .97, mix
-        else:
-            assert mix[call] == 0, mix
-    solve(folder, [dict(root_lock, mix=[.1,.3])], valid=False)
-    solve(folder, [dict(root_lock, path=["FOLD"])], valid=False)
+    for flags in engines:
+        tree = solve(folder, [dict(root_lock, combos=["AcAh", "QdQc"]), reply], flags, oop="AhAc,QdQc")
+        responses = tree["childrens"]["CHECK"]["childrens"][bet]["strategy"]["strategy"]
+        for combo, mix in responses.items():
+            if combo.startswith("Q"):
+                assert mix[call] > .97, (flags, mix)
+            else:
+                assert mix[call] == 0, (flags, mix)
+        solve(folder, [dict(root_lock, mix=[.1,.3])], flags, valid=False)
+        solve(folder, [dict(root_lock, path=["FOLD"])], flags, valid=False)
 print("Node locking checks passed")

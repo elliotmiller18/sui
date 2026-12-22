@@ -76,7 +76,7 @@ also use memory. Peak resident memory is a separate runtime measurement.
 
 The console's [optimization switches](solver-optimization-experiments.md)
 include dense rank lookup, compact cached hands, packed strategy arrays and
-board-blocked hand compaction. The `safe` preset retains float32 strategy
+board-blocked hand compaction. The reference `safe` preset retains float32 strategy
 storage. `memory` compresses cumulative average-strategy storage and `all`
 also compresses regrets and changes check scheduling. Smaller betting trees
 change the available actions and should be compared separately from changes

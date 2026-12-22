@@ -98,8 +98,8 @@ void PokerSolver::train(string p1_range, string p2_range, string boards, string 
             , accuracy
             , use_isomorphism
             , threads
+            , nodeLocks
     );
-    static_pointer_cast<PCfrSolver>(solver)->installLocks(nodeLocks);
     this->solver->train();
 }
 

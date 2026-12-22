@@ -82,10 +82,11 @@ fingerprint. It includes:
   their maximum weight. Class ranges and equivalent exact combinations match.
 - The unordered flop followed by ordered turn/river cards, pot and effective stack.
 - Bet sizes, re-raise cap and all generated solver-script settings, including
-  accuracy, iterations, threads, isomorphism and export depth.
+  accuracy, iterations, isomorphism and export depth. The text keeps a fixed
+  thread line. The thread preference is left out because it cannot change results.
 - SHA-256 of the console executable, lookup tables and bundled OpenMP runtime,
   plus the effective implementation/precision selection. Low memory uses
-  `safe,compact-river` and has a separate identity from the default `safe`.
+  `flat,compact-river` and has a separate identity from the default `flat`.
 
 RAM budget, seat names and action-history display labels are not strategic
 inputs. A cache hit uses the new request's labels/history when displaying it;

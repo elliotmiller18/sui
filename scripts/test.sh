@@ -57,6 +57,7 @@ if [ -z "$CHECK_MODE" ]; then
     python3 tests/node-locking.py
     python3 tests/solver-root-reach.py
     python3 tests/solver-optimizations.py
+    python3 tests/solver-flat.py
     python3 tests/solver-river-storage.py
     python3 tests/solver-preview.py
 

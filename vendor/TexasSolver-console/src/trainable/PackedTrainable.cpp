@@ -1,5 +1,6 @@
 #include "trainable/PackedTrainable.h"
 #include "nodes/ActionNode.h"
+#include "tools/CheckpointBuffer.h"
 #include "tools/SuiOptions.h"
 #include <cmath>
 #include <cstring>
@@ -600,36 +601,8 @@ json PackedTrainable::dump_strategy(bool withState) {
   }
   return result;
 }
-namespace {
-uint64_t checksum(const void *data, size_t bytes) {
-  const auto *p = static_cast<const unsigned char *>(data);
-  uint64_t h = 14695981039346656037ULL;
-  for (size_t i = 0; i < bytes; ++i) {
-    h ^= p[i];
-    h *= 1099511628211ULL;
-  }
-  return h;
-}
-template <class T>
-void saveBuffer(std::ostream &out, const T *data, size_t count) {
-  uint64_t bytes = count * sizeof(T), hash = checksum(data, bytes);
-  out.write(reinterpret_cast<char *>(&bytes), 8);
-  out.write(reinterpret_cast<char *>(&hash), 8);
-  out.write(reinterpret_cast<const char *>(data), bytes);
-  if (!out)
-    throw runtime_error("Checkpoint write failed");
-}
-template <class T> void loadBuffer(std::istream &in, T *data, size_t count) {
-  uint64_t bytes = 0, hash = 0;
-  in.read(reinterpret_cast<char *>(&bytes), 8);
-  in.read(reinterpret_cast<char *>(&hash), 8);
-  if (bytes != count * sizeof(T))
-    throw runtime_error("Checkpoint buffer shape mismatch");
-  in.read(reinterpret_cast<char *>(data), bytes);
-  if (!in || checksum(data, bytes) != hash)
-    throw runtime_error("Corrupt checkpoint payload");
-}
-} // namespace
+using sui::loadBuffer;
+using sui::saveBuffer;
 void PackedStore::checkpoint(std::ostream &out) const {
   saveBuffer(out, regrets.data(), regrets.size());
   saveBuffer(out, average.data(), average.size());

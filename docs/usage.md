@@ -110,6 +110,7 @@ is currently heads-up and no-rake under every preflop rake preset.
 | --- | --- |
 | Bet sizes · pot | Select any of 1/4, 1/3, 2/3, 3/4, 1.5x, 3x, All-in. At least one is required; defaults are 1/3 and 1.5x. |
 | Re-raises / street | 0, 1 or 2 raises after the opening bet. Default 2 means bet → raise → reraise, then call/fold. |
+| Threads | Processor cores for the next solve. Defaults to 8, or all cores on a smaller Mac. Lower it to keep other apps responsive. Results are the same either way. |
 | RAM budget (GiB) | Budget for estimated strategy-array RAM; other allocations can raise total memory use. |
 | Low memory | Check beside RAM budget or choose **Solve → Low memory** to compress future river averages in RAM. Solves can take longer and EVs and convergence can change slightly. A selected river uses full precision. |
 

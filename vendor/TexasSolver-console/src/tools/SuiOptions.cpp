@@ -15,7 +15,11 @@ struct Flag {
   const char *name;
   bool Options::*field;
 };
-static const Flag flags[] = {{"simd", &Options::simd},
+static const Flag flags[] = {{"flat", &Options::flat},
+                             {"symmetry", &Options::symmetry},
+                             {"simd", &Options::simd},
+                             {"dead-leaf", &Options::deadLeaf},
+                             {"live-hands", &Options::liveHands},
                              {"balance", &Options::balance},
                              {"fused", &Options::fused},
                              {"leaf", &Options::leaf},
@@ -60,16 +64,20 @@ void configure(const std::string &spec) {
       recomputeCache = false;
       continue;
     }
-    if (token == "safe" || token == "memory" || token == "all") {
+    // "flat" adds the flat engine to the exact options, which remain the
+    // fallback for trees it cannot represent.
+    if (token == "flat" || token == "safe" || token == "memory" || token == "all") {
       for (const auto &f : flags)
         if (f.field != &Options::halfAverage &&
             f.field != &Options::halfRegret && f.field != &Options::adaptive &&
-            f.field != &Options::phases)
-          options.*(f.field) = enabled;
+            f.field != &Options::phases && f.field != &Options::flat &&
+            f.field != &Options::symmetry)
+          options.*(f.field) = enabled || token == "flat";
+      options.flat = options.symmetry = enabled && token == "flat";
       // A later preset replaces numerical/check policies. In particular,
       // all,safe must not silently retain reduced-precision arrays.
       compactRiver = false;
-      options.halfAverage = enabled && token != "safe";
+      options.halfAverage = enabled && (token == "memory" || token == "all");
       options.halfRegret = options.adaptive = enabled && token == "all";
       continue;
     }
@@ -91,6 +99,8 @@ void configure(const std::string &spec) {
     if (!found)
       throw std::runtime_error("Unknown optimization: " + token);
   }
+  if (options.flat && (options.halfRegret || options.halfAverage || !options.cache || !options.compactCache))
+    throw std::runtime_error("flat requires the compact rank cache and its own storage. Use flat or flat,compact-river");
   if (compactRiver && (options.halfRegret || options.halfAverage || !options.blocked))
     throw std::runtime_error("compact-river requires float32 regrets and blocked rows. Use safe,compact-river");
   if (!checkpointPath.empty() || !resumePath.empty() ||

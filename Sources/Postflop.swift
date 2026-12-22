@@ -87,7 +87,10 @@ struct PostflopInput: Codable {
     var solverOptions: String {
         let flags = launchSolverOptions
         guard let lowMemory, lowMemory != usesCompactRiver(flags) else { return flags }
-        return lowMemory ? "safe,compact-river" : flags + ",no-compact-river"
+        guard lowMemory else { return flags + ",no-compact-river" }
+        // Other presets change precision, which compact averages cannot share.
+        let preset = flags.split(separator: ",").last { ["flat", "safe", "memory", "all", "none", "baseline"].contains($0) }
+        return preset == "safe" ? "safe,compact-river" : "flat,compact-river"
     }
     let board: [String]
     let pot: Double
@@ -114,7 +117,10 @@ struct PostflopInput: Codable {
         self.board = board; self.pot = pot; self.stack = stack
         self.ip = ip; self.oop = oop; self.ipSeat = seats[0]; self.oopSeat = seats[1]
     }
-    func script(describeStreet: Bool = false) -> String {
+    // Saved solves are identified by this text, so its default thread line must
+    // never change. Runs pass the current preference instead.
+    static let identityThreads = min(4, ProcessInfo.processInfo.activeProcessorCount)
+    func script(describeStreet: Bool = false, threads: Int = identityThreads) -> String {
         var lines = ["set_pot \(pot)", "set_effective_stack \(stack)", "set_board \(board.joined(separator: ","))",
                      "set_range_ip \(rangeText(ip.filter { $0.value > 0 }))", "set_range_oop \(rangeText(oop.filter { $0.value > 0 }))"]
         if let locks = nodeLocks, !locks.isEmpty {
@@ -139,7 +145,7 @@ struct PostflopInput: Codable {
         // Written for Sui by us: upstream counts the opening bet as 1.
         lines += ["set_allin_threshold 1", "set_raise_limit \(raiseLimit + 1)"]
         if describeStreet { return (lines + ["describe_street result.json"]).joined(separator: "\n") + "\n" }
-        lines += ["build_tree", "set_thread_num \(min(4, ProcessInfo.processInfo.activeProcessorCount))", "set_accuracy \(Self.targetExploitability)", "set_max_iteration \(Self.iterationLimit)", "set_print_interval 10", "set_use_isomorphism 0", "start_solve", "set_dump_rounds 1", "dump_result result.json"]
+        lines += ["build_tree", "set_thread_num \(threads)", "set_accuracy \(Self.targetExploitability)", "set_max_iteration \(Self.iterationLimit)", "set_print_interval 10", "set_use_isomorphism 0", "start_solve", "set_dump_rounds 1", "dump_result result.json"]
         return lines.joined(separator: "\n") + "\n"
     }
 }
@@ -382,7 +388,7 @@ final class Postflop {
 
 func solvePostflop(_ input: PostflopInput, home: URL, output: URL, timeout: Double? = nil, control: SolverControl? = nil, livePreview: Bool = false) throws -> Postflop {
     guard (0...2).contains(input.raiseLimit) else { throw Failure("Raise limit must be between 0 and 2 per street") }
-    try runSolver(home: home, script: input.script(), output: output, seconds: timeout,
+    try runSolver(home: home, script: input.script(threads: solverThreads), output: output, seconds: timeout,
                   control: control, announce: false, storageBudgetGiB: input.storageBudgetGiB,
                   livePreview: livePreview, setupData: Data(try json(input).utf8), options: input.solverOptions)
     return try Postflop(input: input, output: output)

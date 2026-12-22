@@ -1,5 +1,6 @@
 #include "solver/ChanceWork.h"
 #include "tools/SuiOptions.h"
+#include "solver/FlatSolver.h"
 //
 // Created by Xuefeng Huang on 2020/2/1.
 //
@@ -50,7 +51,7 @@ float BestResponse::printExploitability(shared_ptr<GameTreeNode> root, int itera
     }
 
     for (int player_id = 0; player_id < this->player_number; player_id++) {
-        const auto values = bestResponse(root, player_id, reach_probs[1 - player_id], initialBoard, 0);
+        const auto values = flat ? flat->run(sui::FlatSolver::BestResponse, player_id, 0) : bestResponse(root, player_id, reach_probs[1 - player_id], initialBoard, 0);
         float player_exploitability = pcm.rootExpectedValue(player_id, values);
         exploitible += player_exploitability;
         cout << (fmt::format("player {} exploitability {}", player_id, player_exploitability)) << endl;
@@ -164,8 +165,34 @@ BestResponse::chanceBestReponse(shared_ptr<ChanceNode> node, int player,const ve
     return chance_utility;
 }
 
+void BestResponse::recordPolicy(const GameTreeNode& node, int player, const vector<float>& value,
+                                const vector<float>& opponentReach, uint64_t board) {
+    json values=json::object(), masses=json::object();
+    for(size_t h=0;h<value.size();++h) {
+        auto &hand=private_combos[player][h];
+        if(Card::boardsHasIntercept(hand.toBoardLong(),board)) continue;
+        double mass=0;
+        for(size_t j=0;j<private_combos[1-player].size();++j) {
+            auto &opponent=private_combos[1-player][j];
+            if(!Card::boardsHasIntercept(opponent.toBoardLong(),board|hand.toBoardLong()))
+                mass += opponentReach[j];
+        }
+        if(mass>0) { values[hand.toString()]=value[h]/mass; masses[hand.toString()]=mass; }
+    }
+    policyValues[&node]={{"ev",values},{"ev_mass",masses}};
+}
+
 unordered_map<const GameTreeNode*, json> BestResponse::policyEvs(shared_ptr<GameTreeNode> root, uint64_t board) {
     policyValues.clear();
+    if(flat) {
+        for(int p=0;p<2;++p) {
+            const sui::FlatSolver::Visit visit=[&](ActionNode& node,const vector<float>& value,const vector<float>& reach) {
+                recordPolicy(node,p,value,reach,board);
+            };
+            flat->run(sui::FlatSolver::Policy,p,0,&visit);
+        }
+        return std::move(policyValues);
+    }
     vector<vector<float>> reach(2);
     for(int p=0;p<2;++p) for(auto &hand:private_combos[p]) reach[p].push_back(hand.weight);
     policyMode = true;
@@ -189,21 +216,7 @@ BestResponse::actionBestResponse(shared_ptr<ActionNode> node, int player, const 
             auto child = bestResponse(node->getChildrens()[a],player,opponentReach,board,deal);
             for(size_t h=0;h<n;++h) value[h] += strategy[a*n+h]*child[h];
         }
-        if(deal==0) {
-            json values=json::object(), masses=json::object();
-            for(size_t h=0;h<n;++h) {
-                auto &hand=private_combos[player][h];
-                if(Card::boardsHasIntercept(hand.toBoardLong(),board)) continue;
-                double mass=0;
-                for(size_t j=0;j<private_combos[1-player].size();++j) {
-                    auto &opponent=private_combos[1-player][j];
-                    if(!Card::boardsHasIntercept(opponent.toBoardLong(),board|hand.toBoardLong()))
-                        mass += opponentReach[j];
-                }
-                if(mass>0) { values[hand.toString()]=value[h]/mass; masses[hand.toString()]=mass; }
-            }
-            policyValues[node.get()]={{"ev",values},{"ev_mass",masses}};
-        }
+        if(deal==0) recordPolicy(*node,player,value,opponentReach,board);
         return value;
     }
     if(player == node->getPlayer()){
@@ -299,6 +312,8 @@ BestResponse::actionBestResponse(shared_ptr<ActionNode> node, int player, const 
 vector<float>
 BestResponse::terminalBestReponse(shared_ptr<TerminalNode> node, int player, const vector<float>& opponentReach,
                                   uint64_t board, int deal) {
+    const size_t live = countLive(opponentReach);
+    if (deadLeaf(live)) return vector<float>(this->player_hands[player]);
     uint64_t board_long = board;
     int oppo = 1 - player;
     const auto player_combs = this->rrm.getRiverCombos(player,this->pcm.getPreflopCards(player),board);  //this.river_combos[player];
@@ -321,11 +336,17 @@ BestResponse::terminalBestReponse(shared_ptr<TerminalNode> node, int player, con
     const vector<float>& oppo_reach_prob = opponentReach;
     if (sui::options.leaf && player_combs.entry->range && oppo_combs.entry->range) {
         // Keep BR's original rank order, distinct from the CFR fold sum.
-        for (const auto& h : oppo_combs.entry->compact) {
-            const float w = opponentReach[h.reach_prob_index];
+        auto add = [&](const auto& h, float w) {
             oppo_prob_sum += w;
             oppo_card_sum[h.card1] += w;
             oppo_card_sum[h.card2] += w;
+        };
+        if (sparseFold(live, opponentReach.size())) {
+            LiveHand gathered[maxPrivateHands];
+            const size_t count = gatherLive(opponentReach, oppo_combs.entry->compact, gathered);
+            for (size_t i = 0; i < count; ++i) add(gathered[i], gathered[i].weight);
+        } else {
+            for (const auto& h : oppo_combs.entry->compact) add(h, opponentReach[h.reach_prob_index]);
         }
         for (const auto& h : player_combs.entry->compact) {
             const int same = pcm.indPlayer2Player(player, oppo, h.reach_prob_index);
@@ -385,6 +406,8 @@ BestResponse::showdownBestResponse(shared_ptr<ShowdownNode> node, int player,con
 #ifdef DEBUG
     if(this->player_number != 2) throw runtime_error("player number is not 2");
 #endif
+    const size_t live = countLive(opponentReach);
+    if (deadLeaf(live)) return vector<float>(this->player_hands[player]);
 
     int oppo = 1 - player;
     const auto player_combs = this->rrm.getRiverCombos(player,this->pcm.getPreflopCards(player),board);  //this.river_combos[player];
@@ -398,7 +421,7 @@ BestResponse::showdownBestResponse(shared_ptr<ShowdownNode> node, int player,con
     // 计算胜利时的payoff
     if (sui::options.leaf && player_combs.entry->range && oppo_combs.entry->range) {
         compactShowdown(payoffs, opponentReach, player_combs.entry->compact,
-                        oppo_combs.entry->compact, win_payoff, lose_payoff);
+                        oppo_combs.entry->compact, win_payoff, lose_payoff, live);
         return payoffs;
     }
 

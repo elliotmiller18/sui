@@ -6,7 +6,7 @@ root=Path(__file__).resolve().parents[1]
 home=root/'Sui.app/Contents/Resources/solver'
 script=(root/'tests/fixtures/solver-preview.input.txt').read_text()
 with tempfile.TemporaryDirectory(prefix='sui-preview-test-') as tmp:
-    for flags in ['baseline','safe']:
+    for flags in ['baseline','safe','flat']:
         final=[]
         for enabled in [False,True]:
             work=Path(tmp)/(flags+str(enabled));work.mkdir();(work/'input.txt').write_text(script)
@@ -34,25 +34,26 @@ with tempfile.TemporaryDirectory(prefix='sui-preview-test-') as tmp:
             else:assert not (work/'preview.json').exists()
         assert final[0]==final[1],'preview changed final strategy'
 # Stop is cooperative and still produces the normal, playable final export.
-with tempfile.TemporaryDirectory(prefix='sui-stop-test-') as temp:
-    work=Path(temp);(work/'input.txt').write_text(script.replace('set_max_iteration 11','set_max_iteration 200'))
-    env=dict(os.environ,SUI_SOLVER_MEMORY_LIMIT_MB='2048',SUI_SOLVER_PREVIEW_PATH='preview.json',SUI_SOLVER_STOP_PATH='stop-request')
-    with (work/'log').open('w') as log:
-        proc=subprocess.Popen([str(home/'console_solver'),'-i','input.txt','-r',str(home/'resources'),'--optimizations','safe'],cwd=work,env=env,stdout=log,stderr=log)
-        requested=False;deadline=time.monotonic()+60
-        while proc.poll() is None:
-            if time.monotonic()>deadline:proc.kill();proc.wait();raise AssertionError('stop timed out')
-            if not requested and (work/'preview.json').exists():
-                frame=json.loads((work/'preview.json').read_bytes())
-                if frame['iteration']>=2:(work/'stop-request').touch();requested=True
-            time.sleep(.005)
-        assert proc.returncode==0 and requested
-    frame=json.loads((work/'preview.json').read_bytes());iteration=frame['iteration'];assert 2<=iteration<200
-    stopped=json.loads((work/'result.json').read_bytes());assert stopped['strategy']==frame['strategy']
-    assert f'Iter: {iteration}\n' in (work/'log').read_text()
-    (work/'input.txt').write_text(script.replace('set_max_iteration 11',f'set_max_iteration {iteration}'))
-    env.pop('SUI_SOLVER_STOP_PATH');env.pop('SUI_SOLVER_PREVIEW_PATH')
-    with (work/'reference.log').open('w') as log:
-        reference=subprocess.run([str(home/'console_solver'),'-i','input.txt','-r',str(home/'resources'),'--optimizations','safe'],cwd=work,env=env,stdout=log,stderr=log,timeout=60)
-    assert reference.returncode==0 and stopped==json.loads((work/'result.json').read_bytes())
-print('Preview passed: changing atomic iteration frames, final agreement, unchanged baseline/safe strategies.')
+for flags in ['safe','flat']:
+    with tempfile.TemporaryDirectory(prefix='sui-stop-test-') as temp:
+        work=Path(temp);(work/'input.txt').write_text(script.replace('set_max_iteration 11','set_max_iteration 200'))
+        env=dict(os.environ,SUI_SOLVER_MEMORY_LIMIT_MB='2048',SUI_SOLVER_PREVIEW_PATH='preview.json',SUI_SOLVER_STOP_PATH='stop-request')
+        with (work/'log').open('w') as log:
+            proc=subprocess.Popen([str(home/'console_solver'),'-i','input.txt','-r',str(home/'resources'),'--optimizations',flags],cwd=work,env=env,stdout=log,stderr=log)
+            requested=False;deadline=time.monotonic()+60
+            while proc.poll() is None:
+                if time.monotonic()>deadline:proc.kill();proc.wait();raise AssertionError('stop timed out')
+                if not requested and (work/'preview.json').exists():
+                    frame=json.loads((work/'preview.json').read_bytes())
+                    if frame['iteration']>=2:(work/'stop-request').touch();requested=True
+                time.sleep(.005)
+            assert proc.returncode==0 and requested
+        frame=json.loads((work/'preview.json').read_bytes());iteration=frame['iteration'];assert 2<=iteration<200
+        stopped=json.loads((work/'result.json').read_bytes());assert stopped['strategy']==frame['strategy']
+        assert f'Iter: {iteration}\n' in (work/'log').read_text()
+        (work/'input.txt').write_text(script.replace('set_max_iteration 11',f'set_max_iteration {iteration}'))
+        env.pop('SUI_SOLVER_STOP_PATH');env.pop('SUI_SOLVER_PREVIEW_PATH')
+        with (work/'reference.log').open('w') as log:
+            reference=subprocess.run([str(home/'console_solver'),'-i','input.txt','-r',str(home/'resources'),'--optimizations',flags],cwd=work,env=env,stdout=log,stderr=log,timeout=60)
+        assert reference.returncode==0 and stopped==json.loads((work/'result.json').read_bytes())
+print('Preview passed: changing atomic iteration frames, final agreement, unchanged baseline/safe/flat strategies.')

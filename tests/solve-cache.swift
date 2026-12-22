@@ -17,6 +17,11 @@ import Foundation
         assert(identity==equivalent && (try! identity.key)==(try! equivalent.key))
         assert(identity != (try! SolveCache.identity(input: input,engine: "engine-b",options: "baseline")))
         assert(identity != (try! SolveCache.identity(input: input,engine: "engine-a",options: "memory")))
+        // Changing threads must keep matching earlier solves.
+        UserDefaults.standard.setVolatileDomain([solverThreadsKey: 1],forName: UserDefaults.argumentDomain)
+        assert(solverThreads==1)
+        assert(identity==(try! SolveCache.identity(input: input,engine: "engine-a",options: "baseline")))
+        UserDefaults.standard.setVolatileDomain([:],forName: UserDefaults.argumentDomain)
         var changed=input; changed.raiseLimit=0
         assert(identity != (try! SolveCache.identity(input: changed,engine: "engine-a",options: "baseline")))
         changed=input; changed.betSizes=[.quarter]

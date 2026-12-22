@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix='sui-optimization-tests-') as tmp:
         if not ok:return None
         if not flags:
             options=next(line for line in p.stdout.splitlines() if line.startswith('SUI_OPTIMIZATIONS:'))
-            assert 'slab' in options and 'kernels' in options and 'half-' not in options and 'adaptive' not in options
+            assert 'flat' in options and 'symmetry' in options and 'half-' not in options and 'adaptive' not in options
         data=json.loads((d/'result.json').read_text());assert all(math.isfinite(v) for _,v in bench.flatten(data))
         return data,[(x['iteration'],x['exploitibility']) for x in map(json.loads,(d/'tmp_log.txt').read_text().splitlines())]
     fixtures=[dict(next(c for c in bench.cases() if c['name']=='narrow-flop'),raises=3),
@@ -29,21 +29,29 @@ with tempfile.TemporaryDirectory(prefix='sui-optimization-tests-') as tmp:
         for flags in ['memory','all']:
             new=run(f'numeric-{i}-{flags}',c,flags);assert new is not None
     # Full chart inputs cover vector tails, every common action count, policy
-    # EVs, overlapping ranges and the actual default (no optimizer argument).
+    # EVs and overlapping ranges. The actual default (no optimizer argument) is
+    # the flat engine, compared with this one in solver-flat.py.
     broad = dict(next(c for c in bench.cases() if c['name']=='srp-turn'),threads=4)
     expected = run('broad-old', broad)
-    for label,flags in [('default',None),('scalar','safe,no-simd'),('unfused','safe,no-fused'),
-                        ('generic','safe,no-kernels'),('static','safe,no-balance'),('legacy-leaf','safe,no-leaf')]:
+    assert run('broad-default',broad,None)==run('broad-flat',broad,'flat')
+    for label,flags in [('safe','safe'),('scalar','safe,no-simd'),('unfused','safe,no-fused'),
+                        ('generic','safe,no-kernels'),('static','safe,no-balance'),('legacy-leaf','safe,no-leaf'),
+                        ('every-leaf','safe,no-dead-leaf,no-live-hands'),('dead-leaf','safe,no-live-hands'),('live-hands','safe,no-dead-leaf')]:
         assert run('broad-'+label,broad,flags)==expected,label
     # Every future state, including blocked-hand rows and hidden river decisions.
-    for label,flags in [('new','safe'),('reference','safe,no-simd,no-kernels,no-leaf,no-balance,no-bulk-ranks')]:
+    for label,flags in [('new','safe'),('reference','safe,no-simd,no-kernels,no-leaf,no-balance,no-bulk-ranks,no-dead-leaf,no-live-hands')]:
         run('state-'+label,broad,flags,iterations=3,extra=['--checkpoint',work/(label+'.bin')])
     assert (work/'new.bin').read_bytes()==(work/'reference.bin').read_bytes()
+    # Pure strategies need some iterations before whole leaves and most hands
+    # reach zero. Compare hidden regrets and averages after they do.
+    for label,flags in [('skip','safe'),('visit','safe,no-dead-leaf,no-live-hands')]:
+        run('reach-'+label,broad,flags,iterations=31,extra=['--checkpoint',work/(label+'.bin')])
+    assert (work/'skip.bin').read_bytes()==(work/'visit.bin').read_bytes()
     iso_turn=dict(fixtures[2],board='As,8s,3h,2s',stack=3,pot=8,raises=1,dumpRounds=2)
     assert run('iso-turn-export-base',iso_turn)==run('iso-turn-export-packed',iso_turn,'safe')
     c=fixtures[-1]
     reference=run('flags-reference',c)
-    for flag in ['borrow-state','canonical-slabs','stack','scalar','masks','dispatch','coefficients','br-copy','arena','stream','dense','cache','compact-cache','slab','blocked','weak-parent','lazy-br','phases']:
+    for flag in ['dead-leaf','live-hands','leaf,live-hands','borrow-state','canonical-slabs','stack','scalar','masks','dispatch','coefficients','br-copy','arena','stream','dense','cache','compact-cache','slab','blocked','weak-parent','lazy-br','phases']:
         assert run('flag-'+flag,c,flag)==reference,flag
     for i,config in enumerate(fixtures[:2]):
         assert run(f'parallel-base-{i}',dict(config,threads=4))==run(f'parallel-safe-{i}',dict(config,threads=4),'safe')

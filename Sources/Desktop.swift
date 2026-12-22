@@ -600,6 +600,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         didSet { lowMemoryButton.state = lowMemoryEnabled ? .on : .off }
     }
     let raiseLimitPicker = NSPopUpButton()
+    let threadPicker = NSPopUpButton()
     var selectedBoard = [String]()
     let boardButton = NSButton(title: "Choose board…", target: nil, action: nil)
     let pot = NSTextField(string: "6")
@@ -654,6 +655,19 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         raiseLimitPicker.toolTip = "Maximum raises per street after the opening bet. At 2: bet → raise → reraise, then call or fold. Applies to every modeled street."
         limitsRow.addArrangedSubview(label("Re-raises / street", size: 12))
         limitsRow.addArrangedSubview(raiseLimitPicker)
+        threadPicker.addItems(withTitles: (1...solverThreadLimit).map(String.init))
+        threadPicker.selectItem(at: solverThreads - 1)
+        threadPicker.target = self; threadPicker.action = #selector(changeSolverThreads)
+        threadPicker.toolTip = "Processor cores used by the next solve. More are faster but leave less for other apps. Results stay the same."
+        limitsRow.addArrangedSubview(label("Threads", size: 12))
+        limitsRow.addArrangedSubview(threadPicker)
+        // The stack only insets its leading edge when rows hug their content.
+        for row in [sizesRow, limitsRow] {
+            row.trailingAnchor.constraint(lessThanOrEqualTo: betSizePicker.trailingAnchor, constant: -betSizePicker.edgeInsets.right).isActive = true
+        }
+    }
+    @objc func changeSolverThreads() {
+        UserDefaults.standard.set(threadPicker.indexOfSelectedItem + 1, forKey: solverThreadsKey)
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)

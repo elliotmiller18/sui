@@ -20,7 +20,12 @@
 
 using namespace std;
 
+namespace sui { class FlatSolver; }
+
 class BestResponse {
+public:
+    // Written for Sui: evaluates the flat engine's state when present.
+    sui::FlatSolver* flat = nullptr;
 private:
     Deck& deck;
     // player -> preflop combos
@@ -51,6 +56,7 @@ public:
 private:
     bool policyMode = false;
     unordered_map<const GameTreeNode*, json> policyValues;
+    void recordPolicy(const GameTreeNode& node, int player, const vector<float>& value, const vector<float>& opponentReach, uint64_t board);
     vector<float> bestResponse(shared_ptr<GameTreeNode> node, int player, const vector<float>& opponentReach, uint64_t board,int deal);
     vector<float> chanceBestReponse(shared_ptr<ChanceNode> node, int player, const vector<float>& opponentReach, uint64_t current_board,int deal);
     vector<float> actionBestResponse(shared_ptr<ActionNode> node, int player, const vector<float>& opponentReach, uint64_t board,int deal);

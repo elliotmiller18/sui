@@ -7,6 +7,9 @@
 namespace sui {
 struct Options {
   bool simd = false;
+  // Written for Sui: contiguous street-at-a-time engine and suit symmetry.
+  bool flat = false, symmetry = false;
+  bool deadLeaf = false, liveHands = false;
   bool balance = false, fused = false, leaf = false, kernels = false, bulkRanks = false;
   bool stack = false, scalar = false, masks = false, dispatch = false,
        coefficients = false;

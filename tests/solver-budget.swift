@@ -70,12 +70,31 @@ import Foundation
         let firstScript = try String(contentsOf: first.appendingPathComponent("input.txt"), encoding: .utf8)
         let retryScript = try String(contentsOf: retry.appendingPathComponent("input.txt"), encoding: .utf8)
         assert(firstScript == retryScript)
+        // The run uses this Mac's thread preference. The saved request must not.
+        assert(firstScript == input.script(threads: solverThreads))
+        assert(input.script().contains("\nset_thread_num \(min(4, solverThreadLimit))\n"))
+        assert(solverThreads == min(8, solverThreadLimit))
+        for (saved, expected) in [(1, 1), (3, min(3, solverThreadLimit)), (4096, solverThreadLimit), (-2, min(8, solverThreadLimit))] {
+            // In memory only, so the test leaves no preference file.
+            UserDefaults.standard.setVolatileDomain([solverThreadsKey: saved], forName: UserDefaults.argumentDomain)
+            assert(solverThreads == expected)
+        }
+        UserDefaults.standard.setVolatileDomain([:], forName: UserDefaults.argumentDomain)
+        var preset = input
+        for (flags, low, normal) in [("flat", "flat,compact-river", "flat"), ("safe", "safe,compact-river", "safe"),
+                                     ("memory", "flat,compact-river", "memory"),
+                                     ("flat,compact-river", "flat,compact-river", "flat,compact-river,no-compact-river")] {
+            solverOptimizationOverride = flags
+            preset.lowMemory = true; assert(preset.solverOptions == low)
+            preset.lowMemory = false; assert(preset.solverOptions == normal)
+        }
+        solverOptimizationOverride = nil
         let saved = try JSONDecoder().decode(PostflopInput.self, from: Data(contentsOf: retry.appendingPathComponent("setup.json")))
         assert(saved.storageBudgetGiB == 20 && saved.raiseLimit == 1)
         assert(saved.lowMemory == true)
         for location in [first, retry] {
             let options = try String(contentsOf: location.appendingPathComponent("options.txt"), encoding: .utf8)
-            assert(options == "safe,compact-river")
+            assert(options == "flat,compact-river")
         }
         let request = input.script()
         for budget in [0, -1, Double.nan, Double.infinity, Double.greatestFiniteMagnitude] {

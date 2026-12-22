@@ -53,12 +53,12 @@ int main(int argc, const char **argv) {
     for (int i = 1; i < argc; ++i)
       if (string(argv[i]) == "--help") {
         cout << "console_solver -i INPUT -r RESOURCES [-m holdem|shortdeck]\n"
-             << "  --optimizations baseline|safe|memory|all|FLAG[,no-FLAG]...\n"
-             << "  safe,compact-river rounds future river averages in RAM\n"
+             << "  --optimizations baseline|flat|safe|memory|all|FLAG[,no-FLAG]...\n"
+             << "  flat,compact-river rounds future river averages in RAM\n"
              << "  --checkpoint FILE [--checkpoint-every N] --resume FILE\n"
              << "  --plan-storage 1 (estimate first solve without training)\n"
              << "  --validate-evaluator holdem|shortdeck\n"
-             << "Omit --optimizations for safe. See "
+             << "Omit --optimizations for flat. See "
                 "docs/solver-optimization-experiments.md.\n";
         return 0;
       }
@@ -94,7 +94,7 @@ int main(int argc, const char **argv) {
     const auto plan = parser.retrieve<string>("plan-storage");
     if (!plan.empty() && plan != "1") throw runtime_error("Expected --plan-storage 1");
     sui::planOnly = plan == "1";
-    sui::configure(optimizations.empty() ? "safe" : optimizations);
+    sui::configure(optimizations.empty() ? "flat" : optimizations);
     cout << "SUI_OPTIMIZATIONS: " << sui::configuration() << endl;
 
     string input_file = parser.retrieve<string>("input_file");

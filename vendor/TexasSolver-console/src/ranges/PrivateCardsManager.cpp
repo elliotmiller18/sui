@@ -3,6 +3,7 @@
 //
 
 #include "ranges/PrivateCardsManager.h"
+#include "ranges/RiverRangeManager.h"
 
 PrivateCardsManager::PrivateCardsManager() {
 
@@ -39,15 +40,26 @@ int PrivateCardsManager::indPlayer2Player(int from, int to, int index) const {
 }
 
 void PrivateCardsManager::foldValues(int player, const vector<float>& reach, uint64_t board,
-                                     float payoff, vector<float>& values) const {
+                                     float payoff, vector<float>& values, size_t live) const {
     // Reach is already zero for opponent hands blocked by a chance card.
     float blocked[52] = {}, total = 0;
     const auto& opponents = foldHands[1-player];
-    for (size_t i = 0; i < opponents.size(); ++i) {
+    auto add = [&](size_t i) {
         const auto& h = opponents[i];
         blocked[h.first] += reach[i];
         blocked[h.second] += reach[i];
         total += reach[i];
+    };
+    if (sparseFold(live, opponents.size())) {
+        uint16_t gathered[maxPrivateHands];
+        size_t count = 0;
+        for (size_t i = 0; i < opponents.size(); ++i) {
+            gathered[count] = i;
+            count += reach[i] != 0.f;
+        }
+        for (size_t i = 0; i < count; ++i) add(gathered[i]);
+    } else {
+        for (size_t i = 0; i < opponents.size(); ++i) add(i);
     }
     const auto& hands = foldHands[player];
     for (size_t i = 0; i < hands.size(); ++i) {

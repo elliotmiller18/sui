@@ -92,35 +92,53 @@ RiverRangeManager::getRiverCombos(int player, const vector<PrivateCards> &range,
   return {&result.first->second};
 }
 
+namespace {
 // Written for Sui. Ties never enter either sum. Keep reverse accumulation
 // for losses, including its subtraction and multiply-add order.
-void compactShowdown(vector<float> &payoffs, const vector<float> &reach,
-                     const vector<CompactRiverComb> &hero,
-                     const vector<CompactRiverComb> &villain, float win,
-                     float lose) {
+template <typename Villain, typename Weight>
+void sweepShowdown(vector<float> &payoffs, const vector<CompactRiverComb> &hero,
+                   const Villain *villain, size_t count, Weight weightOf,
+                   float win, float lose) {
   float blocked[52] = {};
   float total = 0;
   size_t j = 0;
-  auto add = [&](const CompactRiverComb &other) {
-    float weight = reach[other.reach_prob_index];
+  auto add = [&](const Villain &other) {
+    const float weight = weightOf(other);
     total += weight;
     blocked[other.card1] += weight;
     blocked[other.card2] += weight;
   };
   for (const auto &h : hero) {
-    while (j < villain.size() && villain[j].rank > h.rank)
+    while (j < count && villain[j].rank > h.rank)
       add(villain[j++]);
     payoffs[h.reach_prob_index] =
         (total - blocked[h.card1] - blocked[h.card2]) * win;
   }
   std::fill_n(blocked, 52, 0.f);
   total = 0;
-  j = villain.size();
+  j = count;
   for (size_t i = hero.size(); i > 0; --i) {
     const auto &h = hero[i - 1];
-    while (j && villain[j - 1].rank < h.rank)
+    while (j && h.rank > villain[j - 1].rank)
       add(villain[--j]);
     payoffs[h.reach_prob_index] +=
         (total - blocked[h.card1] - blocked[h.card2]) * lose;
+  }
+}
+} // namespace
+
+void compactShowdown(vector<float> &payoffs, const vector<float> &reach,
+                     const vector<CompactRiverComb> &hero,
+                     const vector<CompactRiverComb> &villain, float win,
+                     float lose, size_t live) {
+  if (sparseShowdown(live, reach.size())) {
+    LiveHand gathered[maxPrivateHands];
+    const size_t count = gatherLive(reach, villain, gathered);
+    sweepShowdown(payoffs, hero, gathered, count,
+                  [](const LiveHand &h) { return h.weight; }, win, lose);
+  } else {
+    sweepShowdown(payoffs, hero, villain.data(), villain.size(),
+                  [&](const CompactRiverComb &h) { return reach[h.reach_prob_index]; },
+                  win, lose);
   }
 }

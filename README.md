@@ -92,8 +92,10 @@ source asset is a ~6.4 MiB compressed lookup table. The initial Git commit
 contains old uncompressed tables and a sample strategy output; deleting them
 from the current tree does not remove them from existing Git history.
 
-The bundled engine defaults to `safe`, with full-precision packed state and
-the standard exploitability checks. Use `./build/sui view --solver-optimizations baseline`
+The bundled engine defaults to `flat`, which solves a street at a time over
+contiguous arrays and shares work between equivalent suits. See the
+[flat engine](docs/solver-flat.md). `safe` selects the full-precision recursive
+engine. Use `./build/sui view --solver-optimizations baseline`
 for the legacy layout or `memory` to round stored average strategies to bfloat16.
 See [solver optimization options](docs/solver-optimization-experiments.md)
 for individual switches, accuracy tradeoffs, checkpoint/resume and the profiling

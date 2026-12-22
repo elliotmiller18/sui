@@ -4,10 +4,13 @@ For a large flop or turn, check **Low memory** beside **RAM budget (GiB)**.
 To launch Sui with the option already checked, run
 
 ```sh
-./build/sui view --solver-optimizations safe,compact-river
+./build/sui view --solver-optimizations flat,compact-river
 ```
 
-The default stays `safe`. Both modes use RAM for training. The solver has
+The default is `flat`. This page describes and measures the earlier recursive
+engine, `safe`, which uses float32 throughout. The [flat engine](solver-flat.md)
+keeps the same byte averages for future rivers and stores other future-street
+state in 16 bits. Both modes use RAM for training. The solver has
 no disk overflow or file-mapped training mode. Explicit console checkpoints
 still write snapshots on request. macOS may swap memory under pressure.
 

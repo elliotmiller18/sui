@@ -12,6 +12,7 @@
 | Choose future work | [Roadmap](roadmap.md) |
 | Distribute the app | [Sharing](sharing.md) |
 | Understand memory limits | [Solver memory](solver-memory.md) |
+| Understand the solving engine | [Flat engine](solver-flat.md) |
 | Configure and benchmark engine experiments | [Solver optimization options](solver-optimization-experiments.md) |
 
 Product and interaction contracts describe observable behavior. Architecture

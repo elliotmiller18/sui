@@ -24,7 +24,7 @@ public:
     vector<PrivateCards>& getPreflopCards(int player);
     int indPlayer2Player(int from_player,int to_player,int index) const;
     void foldValues(int player, const vector<float>& reach, uint64_t board,
-                    float payoff, vector<float>& values) const;
+                    float payoff, vector<float>& values, size_t live) const;
     vector<float> getInitialReachProb(int player,uint64_t initialboard);
     void setRelativeProbs();
     float rootExpectedValue(int player, const vector<float>& counterfactualValues) const;

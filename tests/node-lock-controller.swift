@@ -82,7 +82,7 @@ import AppKit
         var standard = first.input
         standard.lowMemory = false
         let normal = try desktop.solveCache.identity(input: standard, home: home)
-        assert(compact.options == "safe,compact-river" && normal.options == "safe" && compact != normal)
+        assert(compact.options == "flat,compact-river" && normal.options == "flat" && compact != normal)
         assert(first.input.nodeLocks?.first?.path == ["CHECK"])
         try first.advance("CHECK")
         assert(first.lock(for: "KJo") != nil)

@@ -17,6 +17,7 @@
 #include "tools/utils.h"
 #include <queue>
 #include <optional>
+#include "solver/FlatSolver.h"
 
 template<typename T>
 class ThreadsafeQueue {
@@ -73,7 +74,6 @@ struct TaskParams{
 
 class PCfrSolver:public Solver {
 public:
-    void installLocks(const json& locks);
     PCfrSolver(shared_ptr<GameTree> tree,
             vector<PrivateCards> range1 ,
             vector<PrivateCards> range2,
@@ -89,11 +89,16 @@ public:
             int warmup,
             float accuracy,
             bool use_isomorphism,
-            int num_threads
+            int num_threads,
+            const json& locks = json()
     );
     void train() override;
     json dumps(bool with_status,int depth) override;
 private:
+    void installLocks(const json& locks);
+    // Written for Sui: owns all training state when present.
+    std::unique_ptr<sui::FlatSolver> flat;
+    json flatStrategy(ActionNode& node,int deal);
     json lockSpecification;
     vector<vector<PrivateCards>> ranges;
     shared_ptr<DealLayout> dealLayouts[2][3];

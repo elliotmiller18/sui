@@ -117,6 +117,19 @@ import AppKit
         saved.lowMemory = true
         desktop.restoreSolveSettings(saved)
         assert(low.state == .on && desktop.commands.validateMenuItem(item) && item.state == .on)
+        // Threads belong to this Mac. Restoring a solve leaves them alone.
+        let threads = desktop.threadPicker
+        assert(row.arrangedSubviews.contains(threads) && threads.numberOfItems == solverThreadLimit)
+        assert(threads.titleOfSelectedItem == String(solverThreads))
+        threads.selectItem(at: 0)
+        NSApp.sendAction(threads.action!, to: threads.target, from: threads)
+        assert(solverThreads == 1)
+        desktop.restoreSolveSettings(saved)
+        assert(threads.titleOfSelectedItem == "1" && solverThreads == 1)
+        UserDefaults.standard.removeObject(forKey: solverThreadsKey)
+        // Fits the narrowest window the app allows, 1100 points.
+        let panel = desktop.betSizePicker.fittingSize.width
+        assert(panel >= row.fittingSize.width + 32 && panel < 1000)
         desktop.betSizePicker.isHidden = true
         assert(!desktop.commands.execute(.lowMemory))
         desktop.window.close()

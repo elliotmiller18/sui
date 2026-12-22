@@ -1,7 +1,10 @@
 # Solver optimization options
 
-The bundled engine defaults to `safe`. It uses full-precision discounted CFR,
-the requested betting tree and the normal exploitability check interval.
+The bundled engine defaults to `flat`, described in [flat engine](solver-flat.md).
+It uses discounted CFR, the requested betting tree and the normal exploitability
+check interval. `safe` is the earlier recursive engine at full precision. It is
+the reference for tests and the fallback for trees the flat engine cannot hold.
+The individual options below tune the recursive engine unless noted.
 See [measured results](solver-performance.md) and the earlier
 [solver audit](../vendor/TexasSolver-console/multiway/README.md).
 
@@ -10,7 +13,7 @@ See [measured results](solver-performance.md) and the earlier
 Build normally with `./scripts/build.sh`.
 
 ```sh
-# Start Sui with the exact optimization preset; applies to subsequent GUI solves.
+# Start Sui with the full-precision reference engine; applies to subsequent GUI solves.
 ./build/sui view --solver-optimizations safe
 
 # Equivalent environment selection; a CLI selection takes precedence.
@@ -23,12 +26,14 @@ SUI_SOLVER_MEMORY_LIMIT_MB=8192 Sui.app/Contents/Resources/solver/console_solver
   --optimizations safe,no-cache
 ```
 
-Sui's `solve` and `postflop` commands also accept `--solver-optimizations`. Omitting the option and environment variable selects `safe`. The engine logs `SUI_OPTIMIZATIONS` with the resolved flags. Flags are configured before evaluator/tree construction and remain immutable during threaded solving. They are not commands that can be changed halfway through a solve.
+Sui's `solve` and `postflop` commands also accept `--solver-optimizations`. Omitting the option and environment variable selects `flat`. The engine logs `SUI_OPTIMIZATIONS` with the resolved flags. Flags are configured before evaluator/tree construction and remain immutable during threaded solving. They are not commands that can be changed halfway through a solve.
 
 | Preset | Meaning |
 | --- | --- |
 | `baseline` / `none` | Legacy trainables and hash evaluator with optional switches disabled |
-| `safe` | Default packed full-precision training with the standard check schedule |
+| `flat` | Default. Flat engine with suit symmetry. Future streets use 16-bit state. |
+| `flat,compact-river` | `flat` with one byte per independent future-river probability. Sui's Low memory option. |
+| `safe` | Recursive engine with packed full-precision training |
 | `safe,compact-river` | Full-precision regrets and current-street strategy. [Future river averages](solver-river-storage.md) use one byte per independent probability. |
 | `memory` | `safe` plus bfloat16 cumulative average-strategy storage; regret arithmetic remains float32 |
 | `all` | `memory` plus bfloat16 regrets and adaptive check scheduling; experimental numerical behavior |
@@ -39,8 +44,12 @@ Sui's `solve` and `postflop` commands also accept `--solver-optimizations`. Omit
 
 | Flag | Implementation and boundaries |
 | --- | --- |
+| `flat` | Selects the flat engine. Needs `cache` and `compact-cache`, and rejects `half-average` and `half-regret`. Falls back to the recursive engine when a decision has more than 12 actions. |
+| `symmetry` | Flat engine only. Solves equivalent suits once. `flat,no-symmetry` solves every card. |
 | `bulk-ranks` | With `dense`, parses 128 KiB chunks of the existing dictionary using a card lookup table. Validates row boundaries, ranks, duplicate hands and row count. |
 | `leaf` | Uses precomputed same-combo indices for folds. With compact caching, reads both card IDs directly from sorted rank records for showdown and best response. Keeps the original summation order for each type of leaf. |
+| `dead-leaf` | Returns zeros from a fold or showdown when no opponent hand reaches it, in training and best response. Works with either leaf path. |
+| `live-hands` | With `leaf`, drops zero-reach opponent hands before summing. Each leaf counts its live hands first. Folds use the shorter list at half live or less, showdowns at an eighth or less. Other leaves keep the full loop. Reach is never negative, so the skipped terms are all +0 and every rounded sum is unchanged. |
 | `kernels` | Specializes packed rows with two to four actions and float32 regrets. Other rows use generic loops. |
 | `fused` | With `kernels`, computes expected payoff, regret and average updates together for the updating seat. Locked decisions and warmup use the separate steps. |
 | `simd` | Apple Silicon Clang builds process four hands per group on supported packed paths. Preserves double intermediates for positive regret discounts. Scalar fallback covers other targets and trailing hands. |

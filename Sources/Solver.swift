@@ -6,14 +6,22 @@ var solverOptimizationOverride: String?
 
 var launchSolverOptions: String {
     let flags = solverOptimizationOverride ?? ProcessInfo.processInfo.environment["SUI_SOLVER_OPTIMIZATIONS"]
-    return flags.flatMap { $0.isEmpty ? nil : $0 } ?? "safe"
+    return flags.flatMap { $0.isEmpty ? nil : $0 } ?? "flat"
 }
 
 // Presets reset the engine's precision flags. Honor the last active switch.
 func usesCompactRiver(_ flags: String) -> Bool {
     flags.split(separator: ",").last {
-        ["safe", "memory", "all", "none", "baseline", "compact-river", "no-compact-river"].contains($0)
+        ["flat", "safe", "memory", "all", "none", "baseline", "compact-river", "no-compact-river"].contains($0)
     } == "compact-river"
+}
+
+// A preference for this Mac, not part of a solve. Results do not depend on it.
+let solverThreadsKey = "solverThreads"
+var solverThreadLimit: Int { max(1, ProcessInfo.processInfo.activeProcessorCount) }
+var solverThreads: Int {
+    let saved = UserDefaults.standard.integer(forKey: solverThreadsKey)
+    return min(saved > 0 ? saved : 8, solverThreadLimit)
 }
 
 // Written for Sui by us: the initial budget stays conservative, but is adjustable.

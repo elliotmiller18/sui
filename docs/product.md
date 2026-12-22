@@ -206,6 +206,10 @@ and survives budget retries. Each saved street restores its own selection.
 The RAM budget stays independent. Normal and compact solves use separate
 cache identities.
 
+Threads sets how many processor cores the next solve may use. It defaults to 8,
+or every core on a smaller Mac, and is remembered for this Mac. It never changes
+a strategy, so it is not saved with a solve or part of its cache identity.
+
 **Stop / errors:** Stop now requests the current iteration's completion and keeps
 its strategy. Cancelling a visible preview offers to stop and save first.
 Discard terminates the run and restores the prior street or setup.
@@ -219,7 +223,7 @@ to the same saved hand. Matching inputs can reuse a cached export.
 [SolveCache](../Sources/SolveCache.swift), [Desktop](../Sources/Desktop.swift).
 **Verification:** [flow-smoke](../tests/flow-smoke.swift), [solver-budget](../tests/solver-budget.swift),
 [solve-cache](../tests/solve-cache.swift), [solver-preview](../tests/solver-preview.py),
-[river storage](../tests/solver-river-storage.py), [commands](../tests/command-routing.swift),
+[river storage](../tests/solver-river-storage.py), [solving engine](../tests/solver-flat.py), [commands](../tests/command-routing.swift),
 [card picker and solve exits](../tests/solve-exit.swift).
 
 ### F05 — Navigate decisions and branches
