@@ -58,11 +58,14 @@ def agree(case, flags="flat", reference="safe", label="", **options):
     def pairs(iterations):
         results = [run(case, f, iterations=iterations, **options) for f in (reference, flags)]
         a, b = [dict(bench["flatten"](x[0])) for x in results]
+        assert "recursive engine" not in results[1][2], (label, "fell back, so nothing was compared")
         assert a.keys() == b.keys(), (label, "different decisions")
         play = [(abs(a[k] - b[k]), k) for k in a if "/strategy/strategy/" in k]
-        # Dividing by a tiny opposing range magnifies rounding.
+        # Dividing by a tiny opposing range magnifies rounding. Skip hands that
+        # face under 0.01% of the largest one.
+        least = max(.01, 1e-4 * max(v for k, v in a.items() if "/ev_mass/" in k))
         value = [(abs(a[k] - b[k]) / case["pot"], k) for k in a
-                 if "/ev/" in k and a[k.replace("/ev/", "/ev_mass/")] > .01]
+                 if "/ev/" in k and a[k.replace("/ev/", "/ev_mass/")] > least]
         assert play and value, label
         first = [x[1][0] for x in results]
         assert abs(first[0] - first[1]) <= 1e-4 * first[0], (label, first)
@@ -213,6 +216,15 @@ def storage():
             state.write_bytes(raw)
             run(case, flags, iterations=21, locks=fixed, extra=["--resume", state], error="Corrupt")
         run(cases["srp-turn"], iterations=21, extra=["--resume", Path(temp) / "0"], error="mismatch")
+    # Thirds of a pot leave called bets a rounding step apart. Every menu Sui
+    # offers must still use the flat engine.
+    sizes = ["25", "33.333333", "66.666667", "75", "150", "300"]
+    for pot, stack in [(5.5, 97.5), (6.5, 97.5), (21.5, 90)]:
+        for i, a in enumerate(sizes):
+            for b in sizes[i:]:
+                menu = dict(cases["exact-turn"], board="Th,7c,6d,2h", pot=pot, stack=stack, sizes=f"{a},{b}", raises=3)
+                assert symmetries(run(menu, extra=["--plan-storage", 1])) == 1, (pot, stack, a, b)
+    agree(dict(cases["exact-turn"], pot=6.5, stack=97.5, sizes="33.333333,75", raises=3), label="uneven rounding")
     # Menus beyond the specialized sizes keep using the recursive engine.
     wide = dict(river, sizes=",".join(str(10 + 7 * i) for i in range(13)), raises=1)
     result = run(wide)

@@ -377,10 +377,13 @@ bool FlatSolver::supports(GameTreeNode &node) {
     return supports(*static_cast<ChanceNode &>(node).getChildren());
   if (node.getType() == GameTreeNode::SHOWDOWN) {
     auto &s = static_cast<ShowdownNode &>(node);
-    for (int p = 0; p < 2; ++p)
-      if (s.get_payoffs(ShowdownNode::NOTTIE, p, p) != -s.get_payoffs(ShowdownNode::NOTTIE, 1 - p, p) ||
-          s.get_payoffs(ShowdownNode::TIE, -1, p) != 0)
+    // The tree stores chips as float32, so called bets can differ by a step.
+    for (int p = 0; p < 2; ++p) {
+      const double win = s.get_payoffs(ShowdownNode::NOTTIE, p, p), loss = s.get_payoffs(ShowdownNode::NOTTIE, 1 - p, p);
+      const double slack = 1e-6 * std::max(1.0, std::abs(win));
+      if (std::abs(win + loss) > slack || std::abs(s.get_payoffs(ShowdownNode::TIE, -1, p)) > slack)
         return false;
+    }
     return true;
   }
   if (node.getType() != GameTreeNode::ACTION)
