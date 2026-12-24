@@ -3,9 +3,8 @@
 A native macOS poker range viewer and postflop solver, built with Swift/AppKit
 and a bundled [TexasSolver fork](vendor/TexasSolver-console/SUI-FORK.md).
 
-> **100% vibe coded — use at your own risk.** I can’t write Swift, and this is
-> not the level of code quality I typically aim for. This is an experimental
-> personal project; don’t assume the poker strategies or the code are correct.
+> **100% vibe coded — use at your own risk.** I can’t write Swift, and this is a
+> personal project for me to learn more about pure vibe coding.
 
 ## Build and run
 
@@ -40,6 +39,3 @@ bundled OpenMP library.
 ./scripts/test.sh                          # Everything, including real solves
 ./scripts/test.sh preflop-ranges smoke     # Only these tests
 ```
-
-Tests build in a temporary copy that is removed afterwards. The working tree,
-`Sui.app` and saved solves are not touched.
