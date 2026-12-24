@@ -1,4 +1,5 @@
 import Foundation
+@testable import Sui
 
 @main struct HandStudyChecks {
     static func main() throws {
@@ -44,7 +45,7 @@ import Foundation
         let editing = try Preflop(root: library, players: 9, stakes: "NL50")
         try editing.beginRangeEdit()
         try editing.importMixes(mixes, name: sourceProfile.name, source: sourceProfile, sourceKey: "")
-        try editing.setMix([0.1,0,0,0.9], for: "AA")
+        try editing.setMix([0.1,0,0,0.9], for: ["AA"])
         let updated = try presets.saveEdited(editing.activeProfile!, decisionKey: editing.decisionKey, name: "Original") { _ in library }
         assert(updated.scope.players == 9 && updated.sourceProfileID == sourceProfile.id)
         assert(presets.ranges.count == 1 && presets.ranges[0].id == sourceProfile.id)
@@ -52,7 +53,7 @@ import Foundation
         try editing.finishRangeEdit(updated)
         try editing.beginRangeEdit(clone: true)
         assert(editing.activeProfile!.sourceProfileID == nil && editing.activeProfile!.id != sourceProfile.id)
-        try editing.setMix([0.2,0,0,0.8], for: "AA")
+        try editing.setMix([0.2,0,0,0.8], for: ["AA"])
         _ = try presets.saveEdited(editing.activeProfile!, decisionKey: editing.decisionKey, name: "Copy") { _ in library }
         assert(presets.ranges.count == 2 && presets.ranges[0].decisions[""]!["AA"]! == [0.1,0,0,0.9])
         editing.discardRangeEdit()
@@ -64,9 +65,9 @@ import Foundation
             assert(manual.activeProfile?.name == "Manual")
             assert(try! manual.defaultChart() == nil)
             assert(!chart.source.contains("GTO") && chart.frequencies["AA"]![chart.actions.firstIndex(of: "Fold")!] == 1)
-            try manual.beginRangeEdit(); try manual.setMix([0,0,0,1], for: "AA")
+            try manual.beginRangeEdit(); try manual.setMix([0,0,0,1], for: ["AA"])
             let kingRaise = Double(count) / 10
-            try manual.setMix([1-kingRaise,0,0,kingRaise], for: "KK")
+            try manual.setMix([1-kingRaise,0,0,kingRaise], for: ["KK"])
             let saved = try presets.save(manual.activeProfile!, name: "Unraked \(count)")
             try manual.finishRangeEdit(saved)
             assert(saved.scope.stakes == "Unraked")
@@ -76,12 +77,12 @@ import Foundation
             assert(rewound.stakes == "Unraked" && rewound.pot == 1.5 && (try! rewound.editableMix(for: "AA")) == [0,0,0,1])
         }
         let unraked = try Preflop(root: temp, players: 2, stakes: "Unraked")
-        try unraked.setMix([0,0,0,1], for: "AA"); try unraked.advance("Raise to 3bb")
-        try unraked.setMix([0,1,0,0], for: "KK"); try unraked.advance("Call")
+        try unraked.setMix([0,0,0,1], for: ["AA"]); try unraked.advance("Raise to 3bb")
+        try unraked.setMix([0,1,0,0], for: ["KK"]); try unraked.advance("Call")
         let manualHandoff = try unraked.handoff()
         assert(manualHandoff.oopRange["KK"] == 1 && manualHandoff.ipRange["AA"] == 1 && manualHandoff.pot == 6)
         let limped = try Preflop(root: temp, players: 2, stakes: "Unraked")
-        try limped.setMix([0,0,1,0], for: "AA"); try limped.advance("Limp")
+        try limped.setMix([0,0,1,0], for: ["AA"]); try limped.advance("Limp")
         let freeOption = try limped.currentChart()!
         assert(freeOption.actions.contains("Check") && freeOption.frequencies["KK"]![freeOption.actions.firstIndex(of: "Check")!] == 1)
         var manualStudy = HandStudy(name: "Unraked", players: 2, stakes: "Unraked", profiles: unraked.rangeProfiles, preflopActions: unraked.actionHistory, handoff: manualHandoff)

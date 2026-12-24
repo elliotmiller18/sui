@@ -1,6 +1,5 @@
 import Foundation
 
-// Written for Sui by us: retain the chosen action's display label/color and BB amount.
 struct HandHistoryAction: Codable, Equatable {
     let street: String
     let board: [String]
@@ -65,7 +64,7 @@ func parseRange(_ text: String) throws -> [String: Double] {
 func rangeText(_ range: [String: Double]) -> String {
     range.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ",")
 }
-// Written for Sui by us: keep old library filenames compatible with the HJ label.
+// The NL500 pack names files B and MP.
 func position(_ text: String) -> String {
     switch text.uppercased() {
     case "B": return "BTN"
@@ -151,7 +150,6 @@ func catalog(_ root: URL) throws -> [Spot] {
         return s
     }.sorted { $0.id < $1.id }
 }
-// Written for Sui by us: suit cells distinguish blocked/unreached hands from folds.
 struct ComboBreakdown {
     enum Status { case available, blocked, outsideRange, unavailable }
     let cards: [String]
@@ -193,7 +191,7 @@ struct Chart: Codable {
     let note: String
     let actions: [String]
     let frequencies: [String: [Double]]
-    // Written for Sui by us: carry actual combo reach for whole-range summaries.
+    // Reach per hand class, in combinations.
     var comboWeights: [String: Double]? = nil
     var comboFrequencies: [String: [Double]]? = nil
     var comboReach: [String: Double]? = nil
@@ -279,8 +277,7 @@ func rangeBorderSegments(for active: Set<String>) -> [RangeBorderSegment] {
     return edges
 }
 
-// Layout can briefly collapse while AppKit rearranges a stack view. Never pass
-// a zero/nonfinite font size or divide a mouse coordinate by a collapsed cell.
+// AppKit can briefly collapse the grid during layout; no geometry means nothing to draw or hit.
 struct HandGridGeometry {
     let width: Double, height: Double
     var cellWidth: Double { width/13 }
@@ -296,7 +293,6 @@ struct HandGridGeometry {
     }
 }
 
-// Range-edit history is separate from hand navigation and native text undo.
 final class RangeEditHistory<State: Equatable> {
     private var past = [(before: State, after: State)]()
     private var future = [(before: State, after: State)]()

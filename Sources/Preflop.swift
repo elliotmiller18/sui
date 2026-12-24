@@ -1,6 +1,6 @@
 import Foundation
 
-// The flat 100bb library omits folds by players who have not yet invested.
+// The NL500 library omits folds by players who have not yet invested.
 // Preserve folds after an earlier action so distinct response lines never merge.
 func historyKey(_ tokens: [String]) -> String {
     var invested = Set<String>(), result = [String]()
@@ -63,7 +63,7 @@ struct PreflopRangeDecisionTags: Equatable {
 struct PreflopAction {
     let token: String
     let file: ActionFile
-    // Written for Sui by us: JSON charts carry absolute action reach separately from their display frequencies.
+    // Weight that reaches this action, after the player's earlier ones.
     var range: [String: Double]? = nil
 }
 struct PostflopHandoff: Codable {
@@ -84,11 +84,20 @@ struct PostflopHandoff: Codable {
         return input
     }
 }
+extension PostflopInput {
+    // The street's own starting ranges, for spots with no preflop replay.
+    var handoff: PostflopHandoff {
+        PostflopHandoff(oopSeat: oopSeat, ipSeat: ipSeat, pot: pot, stack: stack, oopRange: oop, ipRange: ip,
+                        history: [], rangeSources: [:], actionHistory: actionHistory)
+    }
+}
 final class Preflop {
     static let bigBlindBB = 1.0
     static let startingStackBB = 100.0
+    static let stakes = ["NL50", "NL500", "Unraked"]
+    private static func isAllIn(_ bb: Double) -> Bool { bb >= startingStackBB - 0.001 }
+    private static func raiseToken(_ bb: Double) -> String { bb >= startingStackBB ? "AllIn" : String(format: "%gbb", bb) }
 
-    // Written for Sui by us: remove early seats for smaller tables, keeping the blinds intact.
     static func seats(for players: Int) -> [String] {
         if players == 2 { return ["SB", "BB"] }
         let ring = ["UTG", "UTG+1", "UTG+2", "LJ", "HJ", "CO", "BTN", "SB", "BB"]
@@ -183,18 +192,18 @@ final class Preflop {
     var pot: Double { committed.reduce(0,+) }
     var ending: String? {
         if folded.count == players - 1 { return "Hand ended — \(seats[(0..<players).first { !folded.contains($0) }!]) wins." }
-        if finished && (0..<players).filter({ !folded.contains($0) }).allSatisfy({ committed[$0] >= 100 - 0.001 }) {
+        if finished && (0..<players).filter({ !folded.contains($0) }).allSatisfy({ Self.isAllIn(committed[$0]) }) {
             return "All-in called — no further decisions."
         }
         return nil
     }
-    var message: String {
-        if let ending = ending { return ending }
-        if finished { return "Postflop" }
-        return "\(actor!) to act · Pot \(String(format: "%.1f", pot)) BB"
+    // Weight left after this seat's earlier actions. Everyone starts with every hand.
+    private func reach(_ hand: String, for seat: Int) -> Double {
+        guard let prior = continuationRanges[seat] else { return 1 }
+        return prior[hand] ?? 0
     }
     init(root: URL, players: Int = 6, stakes: String = "NL500") throws {
-        guard (2...9).contains(players), ["NL50", "NL500", "Unraked"].contains(stakes) else { throw Failure("Choose 2–9 players and NL50, NL500 or Unraked") }
+        guard (2...9).contains(players), Self.stakes.contains(stakes) else { throw Failure("Choose 2–9 players and NL50, NL500 or Unraked") }
         self.root = root; self.players = players; self.stakes = stakes
         seats = Self.seats(for: players); queue = Array(0..<players)
         committed = Array(repeating: 0, count: players); committed[players - 2] = 0.5; committed[players - 1] = Self.bigBlindBB
@@ -223,7 +232,7 @@ final class Preflop {
         }
         guard index["|UTG"] != nil else { throw Failure("Click-through requires the bundled ‘100bb 2.5x 500rake’ library (UTG action filenames).") }
     }
-    private func legacyActions(for actor: String) -> [PreflopAction] {
+    private func packActions(for actor: String) -> [PreflopAction] {
         (index[historyKey(history) + "|" + actor] ?? []).sorted { $0.file.label < $1.file.label }
     }
     private func prepareManualProfile() {
@@ -241,10 +250,9 @@ final class Preflop {
     func defaultChart() throws -> Chart? {
         if finished || stakes == "Unraked" { return nil }
         if cash != nil || headsUp != nil { return try importedDecision().chart }
-        let options = legacyActions(for: actor!)
+        let options = packActions(for: actor!)
         guard !options.isEmpty else { throw Failure("No stored response for \(actor!) after this line. This library does not cover every branch.") }
-        // Written for Sui by us: these files are cumulative reach weights. Condition
-        // the grid on the player's earlier action rather than showing unreachable hands as folds.
+        // These files hold cumulative reach, so hands dropped by an earlier action are not folds here.
         let weighted = try options.map { action -> PreflopAction in
             var action = action
             action.range = try parseRange(String(contentsOfFile: action.file.path, encoding: .utf8))
@@ -258,7 +266,7 @@ final class Preflop {
         let order = players == 2 ? [1, 0] : [players - 2, players - 1] + Array(0..<(players - 2))
         let live = order.filter { !folded.contains($0) }
         guard live.count == 2 else { throw Failure("Postflop solving supports two players; \(live.count) remain.") }
-        let effective = live.map { 100 - committed[$0] }.min()!
+        let effective = live.map { Self.startingStackBB - committed[$0] }.min()!
         guard effective > 0 else { throw Failure("All-in called — no further betting decisions.") }
         guard let oop = continuationRanges[live[0]], let ip = continuationRanges[live[1]],
               oop.values.contains(where: { $0 > 0 }), ip.values.contains(where: { $0 > 0 }) else { throw Failure("No continuation range for a remaining player") }
@@ -275,11 +283,11 @@ final class Preflop {
             available = try customDecision().actions
         } else {
             if libraryActions[decisionKey] == nil { _ = try? defaultChart() }
-            available = libraryActions[decisionKey] ?? legacyActions(for: seats[seat])
+            available = libraryActions[decisionKey] ?? packActions(for: seats[seat])
         }
 
         let selected = available.first { $0.file.label == label }
-        // Legacy packs can omit a fold file. They may still be navigated through folds.
+        // The NL500 pack omits some fold files.
         guard selected != nil || (label == "Fold" && cash == nil && headsUp == nil) else {
             throw Failure("Action has no stored range")
         }
@@ -320,7 +328,7 @@ final class Preflop {
         queue.removeFirst()
         committed[seat] = newCommit
         if action == "fold" { folded.insert(seat) }
-        if committed[seat] >= 100 - 0.001 { allin.insert(seat) }
+        if Self.isAllIn(committed[seat]) { allin.insert(seat) }
         history += [seats[seat], token]
         let display = selected?.file.label ?? "Fold"
         let paid = committed[seat] - oldCommit
@@ -342,8 +350,6 @@ final class Preflop {
             queue = (1..<players).map { (seat + $0) % players }.filter { !folded.contains($0) && !allin.contains($0) }
         }
         if folded.count == players - 1 { queue = [] }
-        // Written for Sui by us: a blind with no call to pay still gets its option
-        // after a limp. The pending-action queue closes betting after that check.
     }
 
     func rewound(to actionCount: Int) throws -> Preflop {
@@ -398,7 +404,7 @@ final class Preflop {
         guard let seat=queue.first else { return [false,false,false,false] }
         let maximum=committed.max()!
         let canCheck=abs(committed[seat]-maximum)<0.001
-        return [!canCheck, raises>0 || canCheck, raises==0 && !canCheck, maximum<100-0.001]
+        return [!canCheck, raises>0 || canCheck, raises==0 && !canCheck, !Self.isAllIn(maximum)]
     }
     private var rangeDisplayCategories: [Int] {
         let usesLimp = editableActions[2]
@@ -436,7 +442,6 @@ final class Preflop {
         profile.decisions[decisionKey]=PreflopRangeProfile.mixes(from: chart, legal: editableActions)
         rangeProfiles[scope.position]=profile
     }
-    func setMix(_ mix: [Double], for hand: String) throws { try setMix(mix, for: [hand]) }
     func setMix(_ mix: [Double], for selectedHands: Set<String>) throws {
         try PreflopRangeProfile.validateMix(mix)
         guard !selectedHands.isEmpty, selectedHands.isSubset(of: Set(hands)) else { throw Failure("Unknown hand selection") }
@@ -448,7 +453,6 @@ final class Preflop {
         for hand in selectedHands { profile.decisions[decisionKey]?[hand] = mix }
         rangeProfiles[actor] = profile
     }
-    func cycleHand(_ hand: String) throws { try cycleHands([hand], reference: hand) }
     func cycleHands(_ selectedHands: Set<String>, reference: String) throws {
         guard selectedHands.contains(reference), selectedHands.isSubset(of: Set(hands)) else { throw Failure("Reference hand is outside the selection") }
         if activeProfile == nil { try newProfile() }
@@ -481,8 +485,8 @@ final class Preflop {
         let mixes=profile.decisions[decisionKey]!
         let legal=editableActions
         let oldBet=committed.max()!
-        let fallbackSize=raises==0 ? (seats[seat]=="SB" ? 3.0 : 2.5) : min(100,oldBet*3)
-        let fallbackToken=fallbackSize>=100 ? "AllIn" : String(format: "%gbb",fallbackSize)
+        let fallbackSize=raises==0 ? (seats[seat]=="SB" ? 3.0 : 2.5) : min(Self.startingStackBB,oldBet*3)
+        let fallbackToken=Self.raiseToken(fallbackSize)
         let importedRaise=sourceDecisions[decisionKey]?.first { $0.token.lowercased().hasSuffix("bb") || $0.token.lowercased()=="allin" }
         var actions=[PreflopAction](), frequencies=[String:[Double]]()
         let categories=rangeDisplayCategories.filter { legal[$0] }
@@ -490,26 +494,19 @@ final class Preflop {
         for category in categories {
             let token=category==0 ? "FOLD" : (category==3 ? (importedRaise?.token ?? fallbackToken) : (committed[seat]==oldBet ? "CHECK" : "CALL"))
             let label=category==2 ? "Limp" : (actionLabel(token) ?? token.capitalized)
-            let prior=continuationRanges[seat]
-            let range=Dictionary(uniqueKeysWithValues: hands.map { hand in
-                (hand,(prior?[hand] ?? (prior==nil ? 1 : 0)) * (mixes[hand]?[category] ?? 0))
-            })
+            let range=Dictionary(uniqueKeysWithValues: hands.map { ($0,reach($0,for: seat) * (mixes[$0]?[category] ?? 0)) })
             actions.append(PreflopAction(token: token,file: ActionFile(label: label,path: source),range: range))
         }
-        let prior=continuationRanges[seat]
         for hand in hands {
-            let reachable=(prior?[hand] ?? (prior==nil ? 1 : 0))>0
+            let reachable=reach(hand,for: seat)>0
             let mix=mixes[hand] ?? [1,0,0,0]
-            // Profiles retain separate charts for each decision; illegal saved mixes fail explicitly.
             guard mix.indices.allSatisfy({ legal[$0] || mix[$0]==0 }) else { throw Failure("Saved range contains an action unavailable at this decision") }
             frequencies[hand]=categories.map { reachable ? mix[$0] : 0 }
         }
-        let weights=Dictionary(uniqueKeysWithValues: hands.map { ($0,(prior?[$0] ?? (prior==nil ? 1 : 0))*combinationCount($0)) })
+        let weights=Dictionary(uniqueKeysWithValues: hands.map { ($0,reach($0,for: seat)*combinationCount($0)) })
         return (actions,Chart(source: source,spot: Spot(id: decisionKey,position: seats[seat],actions: actions.map { $0.file }),note: "Editable preflop frequencies",actions: actions.map { $0.file.label },frequencies: frequencies,comboWeights: weights))
     }
 
-    // Written for Sui by us: preserve source mixes, sizes and absolute reach for
-    // the postflop bridge. Missing charts fail instead of substituting another spot.
     private struct HeadsUpCharts: Decodable { let spots: [HeadsUpSpot] }
     private struct HeadsUpSpot: Decodable {
         let key: String
@@ -544,10 +541,9 @@ final class Preflop {
         if canFold && !actions.contains(where: { $0.token.lowercased() == "fold" }) {
             actions.append(PreflopAction(token: "FOLD", file: ActionFile(label: "Fold", path: source), range: [:]))
         }
-        let prior = continuationRanges[seat]
         var frequencies = [String: [Double]]()
         for hand in hands {
-            let reach = prior?[hand] ?? (prior == nil ? 1 : 0)
+            let reach = reach(hand, for: seat)
             var weights = actions.map { $0.range?[hand] ?? 0 }
             if reach <= 0 { frequencies[hand] = Array(repeating: 0, count: actions.count); continue }
             let sum = weights.reduce(0, +)
@@ -563,9 +559,7 @@ final class Preflop {
         let displayActions = displayIndices.map { actions[$0] }
         let displayFrequencies = frequencies.mapValues { row in displayIndices.map { row[$0] } }
         let spot = Spot(id: history.joined(separator: " "), position: actor!, actions: displayActions.map { $0.file })
-        let comboWeights = Dictionary(uniqueKeysWithValues: hands.map { hand in
-            (hand, (prior?[hand] ?? (prior == nil ? 1 : 0)) * combinationCount(hand))
-        })
+        let comboWeights = Dictionary(uniqueKeysWithValues: hands.map { ($0, reach($0, for: seat) * combinationCount($0)) })
         libraryActions[decisionKey]=displayActions
         return (displayActions, Chart(source: source, spot: spot, note: note + " Frequencies conditioned on the player's previous actions. Gray hands are outside current reach.", actions: displayActions.map { $0.file.label }, frequencies: displayFrequencies, comboWeights: comboWeights))
     }
@@ -577,15 +571,12 @@ final class Preflop {
             guard keys.indices.contains(raises), let spot = headsUp.spots.first(where: { $0.key == keys[raises] }), spot.a.count == 169, spot.b.count == 169 else { throw Failure("No heads-up chart for this line") }
             let path = root.appendingPathComponent("heads-up.json").path + "#" + spot.key
             func action(_ token: String, _ label: String, _ values: [Double]) -> PreflopAction {
-                let prior = continuationRanges[seat]
-                let range = Dictionary(uniqueKeysWithValues: hands.enumerated().map { i, hand in
-                    (hand, (prior?[hand] ?? (prior == nil ? 1 : 0)) * values[i] / 100)
-                })
+                let range = Dictionary(uniqueKeysWithValues: hands.enumerated().map { ($1, reach($1, for: seat) * values[$0] / 100) })
                 return PreflopAction(token: token, file: ActionFile(label: label, path: path), range: range)
             }
             var actions = [PreflopAction]()
             if spot.aLabel != nil, let size = spot.sizeTo {
-                let token = size >= 100 ? "AllIn" : String(format: "%gbb", size)
+                let token = Self.raiseToken(size)
                 actions.append(action(token, actionLabel(token)!, spot.a))
             }
             let check = spot.bLabel == "Check"
@@ -605,8 +596,8 @@ final class Preflop {
         case 0: raiseKey = "Open" + hero; callKey = "Limp" + hero; size = hero == "SB" ? 3 : 2.5
         case 1: raiseKey = "3Bet" + suffix; callKey = "Call" + suffix; size = max(7, oldBet * (inPosition ? 3 : 5))
         case 2: raiseKey = "4Bet" + suffix; callKey = "Call 3Bet" + suffix; size = (oldBet * (inPosition ? 2 : 2.5)).rounded()
-        case 3: raiseKey = "5Bet" + suffix; callKey = "Call 4Bet" + suffix; size = 100
-        case 4: raiseKey = nil; callKey = "Call 5Bet" + suffix; size = 100
+        case 3: raiseKey = "5Bet" + suffix; callKey = "Call 4Bet" + suffix; size = Self.startingStackBB
+        case 4: raiseKey = nil; callKey = "Call 5Bet" + suffix; size = Self.startingStackBB
         default: throw Failure("No stored preflop response for this line")
         }
         var actions = [PreflopAction]()
@@ -614,7 +605,7 @@ final class Preflop {
             guard let range = cash[key], range.values.contains(where: { $0 > 0 }) else { return }
             actions.append(PreflopAction(token: token, file: ActionFile(label: actionLabel(token)!, path: root.appendingPathComponent("nl50-cash.json").path + "#" + key), range: range))
         }
-        if let key = raiseKey { add(key, token: size >= 100 ? "AllIn" : String(format: "%gbb", size)) }
+        if let key = raiseKey { add(key, token: Self.raiseToken(size)) }
         add(callKey, token: "CALL")
         guard !actions.isEmpty else { throw Failure("No stored response for \(actor!) after this line") }
         return try decision(actions, source: "Poker Trainer · Cash 100 BB GTO · NL50-style rake", note: libraryNote + ". 2.5 BB opens; SB 3 BB. Source charts retain the risk of players behind entering.")
@@ -641,6 +632,7 @@ struct PreflopRangeProfile: Codable, Equatable {
     var name="Custom range"
     var createdAt: Date? = Date()
     let scope: PreflopRangeScope
+    // Decision key → hand → [fold, call or check, limp, raise].
     var decisions=[String:[String:[Double]]]()
     var saved=false
     var sourceProfileID: UUID?
@@ -669,7 +661,6 @@ struct PreflopRangeProfile: Codable, Equatable {
             }
         }
     }
-    static let labels=["Fold","Call","Limp","Raise"]
     static func validateMix(_ mix: [Double]) throws {
         guard mix.count==4, mix.allSatisfy({ $0.isFinite && $0>=0 && $0<=1 }), abs(mix.reduce(0,+)-1)<0.000001 else {
             throw Failure("Action percentages must be between 0 and 100 and total 100%")
@@ -677,7 +668,7 @@ struct PreflopRangeProfile: Codable, Equatable {
     }
     func validate() throws {
         guard (2...9).contains(scope.players), Preflop.seats(for: scope.players).contains(scope.position),
-              ["NL50","NL500","Unraked"].contains(scope.stakes), !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure("Invalid saved range") }
+              Preflop.stakes.contains(scope.stakes), !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure("Invalid saved range") }
         for decision in decisions.values {
             guard Set(decision.keys)==Set(hands) else { throw Failure("Saved range must contain all 169 hands") }
             for mix in decision.values { try Self.validateMix(mix) }

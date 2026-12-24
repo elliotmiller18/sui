@@ -93,7 +93,6 @@ final class SolveLibraryView: RangeOverlay {
     }
 }
 
-// Category selection filters reusable source decisions; it never constrains the destination seat.
 final class RangePresetPicker: RangeOverlay, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource, NSTableViewDelegate {
     enum Field: String {
         case name, position, rake, players, created

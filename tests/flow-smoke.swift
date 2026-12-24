@@ -1,4 +1,5 @@
 import Foundation
+@testable import Sui
 
 @main struct FlowSmoke {
     static func main() throws {
@@ -36,7 +37,7 @@ import Foundation
         assert(blindHandoff.pot == 5.5 && blindHandoff.stack == 97.5)
         let folds = try Preflop(root: root)
         for _ in 0..<5 { _ = try folds.currentChart(); try folds.advance("Fold") }
-        assert(folds.finished && folds.message.contains("BB wins"))
+        assert(folds.finished && folds.ending!.contains("BB wins"))
         let raised = try Preflop(root: root)
         try raised.advance("Raise to 2.5bb"); try raised.advance("Raise to 8.5bb")
         assert(raised.actor == "UTG"); _ = try raised.currentChart()
@@ -46,14 +47,14 @@ import Foundation
         assert(reraised.oopRange != openingRange)
         let expectedReraiseRange = try parseRange(String(contentsOfFile: reraised.rangeSources["UTG"]!, encoding: .utf8))
         assert(reraised.oopRange == expectedReraiseRange)
-        // Written for Sui by us: cumulative file reach must be conditional in the response grid.
+        // Cumulative file reach must be conditional in the response grid.
         let conditional = try Preflop(root: root)
         try conditional.advance("Raise to 2.5bb"); try conditional.advance("Raise to 8.5bb")
         let conditionalChart = try conditional.currentChart()!
         assert(conditionalChart.frequencies["22"]![conditionalChart.actions.firstIndex(of: "Call")!] == 1)
         assert(conditionalChart.frequencies["72o"]!.reduce(0, +) == 0)
         let importedRoot = home.appendingPathComponent("preflop")
-        // Written for Sui by us: full-range percentages count combos, not grid cells,
+        // Full-range percentages count combos, not grid cells,
         // and use current reach where supplied (also needed for postflop blockers).
         var summary = Chart(source: "fixture", spot: opening.spot, note: "", actions: ["Raise", "Fold"], frequencies: ["AA": [1, 0], "AKo": [0, 1], "72o": [0, 0]])
         assert(abs(summary.actionBreakdown[0] - 1.0 / 3) < 1e-9)
@@ -112,9 +113,8 @@ import Foundation
             assert(raisedHU.ending?.contains("All-in") == true)
         }
         print("Preflop checks passed: 2–9 players, source ranges, conditional mixes, HU order, raises and called shoves.")
-        if CommandLine.arguments.contains("--preflop") { return }
         if CommandLine.arguments.contains("--sizes") {
-            // Written for Sui by us: verify the reduced tree and stack-dependent shoves.
+            // Verify the reduced tree and stack-dependent shoves.
             let input = try PostflopInput(board: "Qs,8d,7h,2c,3s", pot: "6.5", stack: "20.5", ip: "T9s", oop: "JTs,43s")
             for player in ["ip", "oop"] {
                 for street in ["flop", "turn", "river"] {
@@ -226,7 +226,7 @@ import Foundation
             return
         }
         let input = try PostflopInput(board: "Qs,8d,7h,2c", pot: "4", stack: "10", ip: "T9s", oop: "JTs,43s")
-        // Written for Sui by us: guard the interactive target and its progress label.
+        // Guard the interactive target and its progress label.
         assert(input.script().contains("set_accuracy 2\n"))
         let output = FileManager.default.temporaryDirectory.appendingPathComponent("sui-flow-" + UUID().uuidString)
         _ = try solvePostflop(input, home: home, output: output, timeout: 120)
@@ -292,10 +292,10 @@ import Foundation
         try "Iter: 11\nTotal exploitability 1.25 precent\nIter: 21".write(to: fixture.appendingPathComponent("solver.log"), atomically: true, encoding: .utf8)
         assert(solverProgress(at: fixture).contains("Iteration 11 / 200"))
         assert(solverProgress(at: fixture).contains("1.250%"))
-        // Written for Sui by us: the loading view must match the new solve target.
+        // The loading view must match the new solve target.
         assert(solverProgress(at: fixture).contains("target 2%"))
         do { _ = try PostflopInput(board: "As,As,2c", pot: "4", stack: "10", ip: "AA", oop: "KK"); fatalError("Duplicate board accepted") } catch {}
-        if CommandLine.arguments.contains("--handoff") {
+        do {
             // A narrow, low-SPR preflop fixture exercises the entire bridge without
             // running a large 100bb chart solve as a regression check.
             let fixture = FileManager.default.temporaryDirectory.appendingPathComponent("sui-handoff-" + UUID().uuidString)
@@ -319,7 +319,7 @@ import Foundation
             assert(solved.ending?.contains("All-in called") == true && solved.pot == 200.5)
             print("Preflop → carried ranges/pot/stacks → real flop solve → called all-in passed.")
         }
-        if CommandLine.arguments.contains("--flop") {
+        do {
             let flopInput = try PostflopInput(board: "Qs,8d,7h", pot: "4", stack: "10", ip: "T9s", oop: "JTs,43s")
             let flopOutput = FileManager.default.temporaryDirectory.appendingPathComponent("sui-flop-" + UUID().uuidString)
             var flop = try solvePostflop(flopInput, home: home, output: flopOutput, timeout: 180)

@@ -1,18 +1,16 @@
 #pragma once
-// Written for Sui by us. The whole game as flat arrays, one street at a time.
+// The whole game as flat arrays, one street at a time.
 //
 // A Forest holds every betting node of one street that shares a set of boards.
 // For one board, opponent reach flows down the street once, all of its leaves
 // are scored together eight at a time, each next card is solved the same way,
 // then values flow back up. River hands are stored weakest first, so regrets,
 // averages, reach and values share one contiguous index. Suit-equivalent cards
-// are solved once. See docs/solver-flat.md.
-#include "nodes/ActionNode.h"
+// are solved once. See docs/solver.md.
 #include "ranges/RiverRangeManager.h"
+#include "solver/Engine.h"
 #include <array>
 #include <cstdlib>
-#include <functional>
-#include <iosfwd>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -45,34 +43,25 @@ struct Deal {
   std::vector<std::vector<uint16_t>> copies[2]; // the same for each image
 };
 
-class FlatSolver {
+class FlatSolver : public Engine {
 public:
-  enum Mode { Train, BestResponse, Policy };
   static constexpr int maxActions = 12;
-  // Receives hero values and opponent reach, in range order, for each decision
-  // of the player on the first street.
-  using Visit = std::function<void(ActionNode &, const std::vector<float> &value, const std::vector<float> &reach)>;
-
-  static bool supports(GameTreeNode &root);
-  // Prepares boards and the storage plan. Call allocate() before solving.
-  // Locks must already be installed on the first street's nodes.
-  FlatSolver(GameTreeNode &root, const std::vector<std::vector<PrivateCards>> &ranges, const std::vector<int> &board,
-             const std::vector<int> &deck, RiverRangeManager &ranks, bool symmetry, bool compactRiver);
-  ~FlatSolver();
+  static bool supports(const GameTreeNode &root);
+  // Prepares boards and the storage plan. Locks must already be installed on
+  // the first street's nodes.
+  FlatSolver(const GameTreeNode &root, const Ranges &ranges, uint64_t board, const std::vector<int> &deck,
+             RiverRangeManager &ranks, bool symmetry, bool compactRiver);
+  ~FlatSolver() override;
   FlatSolver(const FlatSolver &) = delete;
   FlatSolver &operator=(const FlatSolver &) = delete;
 
-  void allocate();
-  // Hero values at the root in range order. Iterations count from one.
-  std::vector<float> run(Mode mode, int hero, int iteration, const Visit *visit = nullptr);
-  // Average strategy, action by range hand, after dealing the given cards.
-  // Empty when a card is already on the board.
-  std::vector<float> average(const ActionNode &node, const std::vector<int> &dealt) const;
-  size_t stateBytes() const { return bytes; }
-  size_t compactSavings() const { return saved; }
+  void allocate() override;
+  std::vector<float> run(Mode mode, int hero, int iteration, const Visit *visit = nullptr) override;
+  std::vector<float> average(const GameTreeNode &node, const std::vector<int> &dealt) const override;
+  size_t stateBytes() const override { return bytes; }
   int symmetries() const { return group; }
-  void checkpoint(std::ostream &out) const;
-  void restore(std::istream &in, int completed);
+  void checkpoint(std::ostream &out) const override;
+  void restore(std::istream &in, int completed) override;
 
 private:
   enum Kind : uint8_t { NodeValue, Showdown, Mass, Chance };
@@ -86,7 +75,7 @@ private:
     const std::vector<float> *mix;
   };
   struct Node {
-    ActionNode *src;
+    const GameTreeNode *src;
     int player, actions;
     int before, order;   // this player's earlier actions and nodes
     int slot[2], out[2]; // reach read and written, per traversing player
@@ -101,7 +90,7 @@ private:
     std::vector<Node> nodes;
     Plan plan[2];
     std::vector<std::array<Ref, 2>> roots;
-    std::vector<GameTreeNode *> chance;
+    std::vector<const GameTreeNode *> chance;
     std::vector<std::array<int, 2>> chanceSlot;
     struct Next {
       std::unique_ptr<Forest> forest;
@@ -128,24 +117,24 @@ private:
     float unit[3];
   };
 
-  const std::vector<std::vector<PrivateCards>> &ranges;
+  const Ranges &ranges;
   int deckSize, boardCards, group = 1, trained = 0;
   bool compactRiver;
   float maxPayoff = 0;
-  size_t bytes = 0, saved = 0;
+  size_t bytes = 0;
   std::vector<std::unique_ptr<Board>> owned;
   std::vector<std::vector<const Board *>> rows;      // [depth][row]
   std::vector<std::vector<std::vector<Deal>>> deals; // [depth][row] -> next cards
   std::vector<int> lookup[2];                        // card pair -> range index
   std::vector<uint16_t> orbit[2]; // first-street position of each symmetric twin
   Forest top;
-  std::unordered_map<const ActionNode *, std::pair<const Forest *, int>> located;
+  std::unordered_map<const GameTreeNode *, std::pair<const Forest *, int>> located;
   Frame root;
   mutable std::vector<float> results;
 
-  Ref add(Forest &f, GameTreeNode &n, int hero, int slot, int &nodes, int &chances);
-  void compile(Forest &f, const std::vector<GameTreeNode *> &roots, int cards);
-  void buildBoards(const std::vector<int> &initial, const std::vector<int> &deck, RiverRangeManager &ranks,
+  Ref add(Forest &f, const GameTreeNode &n, int hero, int slot, int &nodes, int &chances);
+  void compile(Forest &f, const std::vector<const GameTreeNode *> &roots, int cards);
+  void buildBoards(uint64_t start, const std::vector<int> &deck, RiverRangeManager &ranks,
                    const std::vector<Suits> &symmetries);
   std::vector<Suits> findSymmetries(uint64_t board, bool enabled) const;
   void plan(Forest &f);

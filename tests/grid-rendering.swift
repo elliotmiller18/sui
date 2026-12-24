@@ -1,4 +1,5 @@
 import AppKit
+@testable import Sui
 
 @main struct GridRenderingChecks {
     static func main() {

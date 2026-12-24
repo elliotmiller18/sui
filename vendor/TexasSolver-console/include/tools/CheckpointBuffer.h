@@ -1,5 +1,5 @@
 #pragma once
-// Written for Sui: length- and checksum-framed arrays in solver checkpoints.
+// Length- and checksum-framed arrays in solver checkpoints.
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>

@@ -1,8 +1,4 @@
-// Written for Sui by us. See FlatSolver.h and docs/solver-flat.md.
 #include "solver/FlatSolver.h"
-#include "nodes/ChanceNode.h"
-#include "nodes/ShowdownNode.h"
-#include "nodes/TerminalNode.h"
 #include "tools/CheckpointBuffer.h"
 #include <algorithm>
 #include <cmath>
@@ -372,33 +368,13 @@ std::unique_ptr<Board> makeBoard(const std::vector<Hand> hands[2], bool river) {
 } // namespace
 
 // ---- Setup ----
-bool FlatSolver::supports(GameTreeNode &node) {
-  if (node.getType() == GameTreeNode::CHANCE)
-    return supports(*static_cast<ChanceNode &>(node).getChildren());
-  if (node.getType() == GameTreeNode::SHOWDOWN) {
-    auto &s = static_cast<ShowdownNode &>(node);
-    // The tree stores chips as float32, so called bets can differ by a step.
-    for (int p = 0; p < 2; ++p) {
-      const double win = s.get_payoffs(ShowdownNode::NOTTIE, p, p), loss = s.get_payoffs(ShowdownNode::NOTTIE, 1 - p, p);
-      const double slack = 1e-6 * std::max(1.0, std::abs(win));
-      if (std::abs(win + loss) > slack || std::abs(s.get_payoffs(ShowdownNode::TIE, -1, p)) > slack)
-        return false;
-    }
-    return true;
-  }
-  if (node.getType() != GameTreeNode::ACTION)
-    return true;
-  auto &children = static_cast<ActionNode &>(node).getChildrens();
-  return !children.empty() && children.size() <= size_t(maxActions) &&
-         std::all_of(children.begin(), children.end(), [](auto &child) { return supports(*child); });
+bool FlatSolver::supports(const GameTreeNode &node) {
+  return node.actions.size() <= size_t(maxActions) &&
+         std::all_of(node.children.begin(), node.children.end(), [](auto &child) { return supports(*child); });
 }
-FlatSolver::FlatSolver(GameTreeNode &tree, const std::vector<std::vector<PrivateCards>> &r,
-                       const std::vector<int> &initial, const std::vector<int> &deck, RiverRangeManager &ranks,
-                       bool symmetry, bool compact)
-    : ranges(r), deckSize(deck.size()), boardCards(initial.size()), compactRiver(compact) {
-  uint64_t board = 0;
-  for (int c : initial)
-    board |= 1ULL << c;
+FlatSolver::FlatSolver(const GameTreeNode &tree, const Ranges &r, uint64_t board, const std::vector<int> &deck,
+                       RiverRangeManager &ranks, bool symmetry, bool compact)
+    : ranges(r), deckSize(deck.size()), boardCards(__builtin_popcountll(board)), compactRiver(compact) {
   for (int p = 0; p < 2; ++p) {
     lookup[p].assign(52 * 52, -1);
     for (size_t i = 0; i < ranges[p].size(); ++i) {
@@ -409,7 +385,7 @@ FlatSolver::FlatSolver(GameTreeNode &tree, const std::vector<std::vector<Private
   compile(top, {&tree}, boardCards);
   const auto symmetries = findSymmetries(board, symmetry);
   group = symmetries.size();
-  buildBoards(initial, deck, ranks, symmetries);
+  buildBoards(board, deck, ranks, symmetries);
   for (int p = 0; p < 2; ++p) {
     const auto &side = rows[0][0]->side[p];
     std::vector<int> position(ranges[p].size(), -1);
@@ -433,46 +409,42 @@ FlatSolver::FlatSolver(GameTreeNode &tree, const std::vector<std::vector<Private
 }
 FlatSolver::~FlatSolver() = default;
 
-FlatSolver::Ref FlatSolver::add(Forest &f, GameTreeNode &n, int hero, int slot, int &nodes, int &chances) {
+FlatSolver::Ref FlatSolver::add(Forest &f, const GameTreeNode &n, int hero, int slot, int &nodes, int &chances) {
   auto &pl = f.plan[hero];
-  switch (n.getType()) {
-  case GameTreeNode::SHOWDOWN: {
-    const float win = static_cast<ShowdownNode &>(n).get_payoffs(ShowdownNode::NOTTIE, hero, hero);
-    maxPayoff = std::max(maxPayoff, std::abs(win));
+  const float payoff = n.payoff[hero];
+  maxPayoff = std::max(maxPayoff, std::abs(payoff));
+  switch (n.type) {
+  case GameTreeNode::Showdown: {
     auto it = std::find(pl.showdown.begin(), pl.showdown.end(), slot);
     if (it == pl.showdown.end())
       it = pl.showdown.insert(it, slot);
-    return {Showdown, int(it - pl.showdown.begin()), win};
+    return {Showdown, int(it - pl.showdown.begin()), payoff};
   }
-  case GameTreeNode::TERMINAL: {
-    const float payoff = static_cast<TerminalNode &>(n).payoff(hero);
-    maxPayoff = std::max(maxPayoff, std::abs(payoff));
+  case GameTreeNode::Fold:
     return {Mass, slot, payoff}; // compile() replaces the slot by an output
-  }
-  case GameTreeNode::CHANCE: {
+  case GameTreeNode::Chance: {
     const int id = chances++;
     if (hero == 0) {
-      f.chance.push_back(static_cast<ChanceNode &>(n).getChildren().get());
+      f.chance.push_back(n.children[0].get());
       f.chanceSlot.push_back({});
     }
     f.chanceSlot[id][hero] = slot;
     return {Chance, id, 1.f};
   }
-  default:
+  case GameTreeNode::Action:
     break;
   }
-  auto &action = static_cast<ActionNode &>(n);
-  const int id = nodes++, A = action.getActions().size(), player = action.getPlayer();
+  const int id = nodes++, A = n.actions.size(), player = n.player;
   if (hero == 0) {
     Node node{};
-    node.src = &action;
+    node.src = &n;
     node.player = player;
     node.actions = A;
     node.before = f.actions[player];
     node.order = f.count[player]++;
     f.actions[player] += A;
     f.nodes.push_back(std::move(node));
-    located[&action] = {&f, id};
+    located[&n] = {&f, id};
   }
   int first = slot;
   if (player != hero) {
@@ -482,12 +454,12 @@ FlatSolver::Ref FlatSolver::add(Forest &f, GameTreeNode &n, int hero, int slot, 
   f.nodes[id].slot[hero] = slot;
   f.nodes[id].out[hero] = first;
   for (int a = 0; a < A; ++a) {
-    const Ref child = add(f, *action.getChildrens()[a], hero, player == hero ? slot : first + a, nodes, chances);
+    const Ref child = add(f, *n.children[a], hero, player == hero ? slot : first + a, nodes, chances);
     f.nodes[id].child[hero][a] = child;
   }
   return {NodeValue, id, 1.f};
 }
-void FlatSolver::compile(Forest &f, const std::vector<GameTreeNode *> &roots, int cards) {
+void FlatSolver::compile(Forest &f, const std::vector<const GameTreeNode *> &roots, int cards) {
   f.depth = cards - boardCards;
   f.thresholds = compactRiver && cards == 5 && f.depth > 0;
   f.roots.resize(roots.size());
@@ -567,17 +539,14 @@ std::vector<Suits> FlatSolver::findSymmetries(uint64_t board, bool enabled) cons
   } while (std::next_permutation(s.begin(), s.end()));
   return found;
 }
-void FlatSolver::buildBoards(const std::vector<int> &initial, const std::vector<int> &deck, RiverRangeManager &ranks,
+void FlatSolver::buildBoards(uint64_t start, const std::vector<int> &deck, RiverRangeManager &ranks,
                              const std::vector<Suits> &symmetries) {
-  uint64_t start = 0;
-  for (int c : initial)
-    start |= 1ULL << c;
   auto build = [&](uint64_t board) {
     std::vector<Hand> hands[2];
     const bool river = __builtin_popcountll(board) == 5;
     for (int p = 0; p < 2; ++p) {
       if (river) {
-        for (auto &h : ranks.getRiverCombos(p, ranges[p], board).entry->compact)
+        for (auto &h : ranks.getRiverCombos(p, ranges[p], board))
           hands[p].push_back({h.rank, h.reach_prob_index, h.card1, h.card2});
         continue;
       }
@@ -670,9 +639,7 @@ void FlatSolver::plan(Forest &f) {
     size_t size = 0;
     for (int p = 0; p < 2; ++p) {
       const size_t hands = b->side[p].padded(), full = f.actions[p] * hands * width;
-      const size_t averages = f.thresholds ? (f.actions[p] - f.count[p]) * hands : full;
-      size += full + averages;
-      saved += full - averages;
+      size += full + (f.thresholds ? (f.actions[p] - f.count[p]) * hands : full);
     }
     f.base.push_back(f.bytes);
     f.bytes += (size + 15) & ~size_t(15);
@@ -1019,7 +986,7 @@ std::vector<float> FlatSolver::run(Mode mode, int hero, int iteration, const Vis
 }
 
 // ---- Export and checkpoints ----
-std::vector<float> FlatSolver::average(const ActionNode &node, const std::vector<int> &dealt) const {
+std::vector<float> FlatSolver::average(const GameTreeNode &node, const std::vector<int> &dealt) const {
   const auto &where = located.at(&node);
   const Forest &f = *where.first;
   const Node &n = f.nodes[where.second];

@@ -1,4 +1,5 @@
 import AppKit
+@testable import Sui
 
 @main struct SolveExitChecks {
     static func main() throws {
@@ -9,15 +10,10 @@ import AppKit
         let solver = URL(fileURLWithPath: CommandLine.arguments[1])
         let library = HandStudyStore(directory: temp.appendingPathComponent("hands"))
         let desktop = Desktop(root: solver.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"),
-                              spots: [], initial: nil, remainder: "fold", raiseBB: nil,
                               solveCache: SolveCache(directory: temp.appendingPathComponent("cache")), studyStore: library)
         desktop.window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 900),
                                   styleMask: [.titled], backing: .buffered, defer: false)
-        desktop.mode.addItems(withTitles: ["Preflop","Postflop"])
         desktop.mode.selectItem(at: 1)
-        for n in 2...9 { desktop.tableSize.addItem(withTitle: "\(n)"); desktop.tableSize.lastItem?.tag = n }
-        desktop.tableSize.selectItem(withTag: 6)
-        desktop.stakesPicker.addItems(withTitles: ["NL50","NL500","Unraked"])
         desktop.configureHistory()
         let panel = desktop.historyPanel
         desktop.window.contentView!.addSubview(panel)

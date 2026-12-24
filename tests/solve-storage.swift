@@ -1,4 +1,5 @@
 import AppKit
+@testable import Sui
 
 // Exercise the desktop's archive, autosave, explicit save and cache-hit paths
 // with one short-stack line. All writes are isolated from the user's library.
@@ -12,14 +13,10 @@ import AppKit
         let cache = SolveCache(directory: temp.appendingPathComponent("strategies"))
         let store = HandStudyStore(directory: temp.appendingPathComponent("hands"))
         let desktop = Desktop(root: home.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"),
-                              spots: [], initial: nil, remainder: "fold", raiseBB: nil,
                               solveCache: cache, studyStore: store)
         desktop.window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 900),
                                   styleMask: [.titled], backing: .buffered, defer: false)
-        desktop.mode.addItems(withTitles: ["Preflop", "Postflop"])
         desktop.mode.selectItem(at: 1)
-        desktop.tableSize.addItem(withTitle: "6"); desktop.tableSize.lastItem?.tag = 6
-        desktop.stakesPicker.addItems(withTitles: ["NL50", "NL500", "Unraked"])
         desktop.configureSolverSettings()
         desktop.raiseLimitPicker.selectItem(at: 0)
         desktop.storageBudget.stringValue = "0.5"

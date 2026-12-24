@@ -1,4 +1,5 @@
 import Foundation
+@testable import Sui
 
 @main struct BudgetChecks {
     static func main() throws {
@@ -24,11 +25,9 @@ import Foundation
         try sink.close()
         assert(frames.takePreview() == payload && frames.takePreview() == nil)
         assert(try! Data(contentsOf: logURL) == Data("first\nlast\n".utf8))
-        let message = "SUI_MEMORY_LIMIT: Estimated strategy storage 19.0 GiB exceeds the 8.0 GiB solver budget."
+        let message = "SUI_MEMORY_LIMIT: Estimated strategy RAM 19.0 GiB exceeds the 8.0 GiB RAM budget."
         let exact = SolverStorageLimit(log: "SUI_MEMORY_REQUIRED_MB: 19497.0000001\n" + message, budgetGiB: 8, logURL: logURL)!
         assert(exact.suggestedBudgetGiB == 20)
-        let legacy = SolverStorageLimit(log: "Sui estimated strategy storage: 19497.0 MiB\n" + message, budgetGiB: 8, logURL: logURL)!
-        assert(legacy.suggestedBudgetGiB == 20)
         let boundary = SolverStorageLimit(log: "SUI_MEMORY_REQUIRED_MB: 20480.00001\n" + message, budgetGiB: 20, logURL: logURL)!
         assert(boundary.suggestedBudgetGiB == 21)
         assert(SolverStorageLimit(log: message, budgetGiB: 8, logURL: logURL) == nil)
@@ -43,7 +42,7 @@ import Foundation
         printf '%s' "$SUI_SOLVER_MEMORY_LIMIT_MB" > budget.txt
         printf '%s' "$SUI_SOLVER_OPTIMIZATIONS" > options.txt
         if [ "$SUI_SOLVER_MEMORY_LIMIT_MB" != '20480.0' ]; then
-            printf 'SUI_MEMORY_REQUIRED_MB: 19497.0000001\\nSUI_MEMORY_LIMIT: Estimated strategy storage 19.0 GiB exceeds the 8.0 GiB solver budget.\\n'
+            printf 'SUI_MEMORY_REQUIRED_MB: 19497.0000001\\nSUI_MEMORY_LIMIT: Estimated strategy RAM 19.0 GiB exceeds the 8.0 GiB RAM budget.\\n'
             exit 1
         fi
         printf '%s' '{"node_type":"action_node","player":1,"actions":["CHECK"],"strategy":{"actions":["CHECK"],"strategy":{"JcTc":[1]}}}' > result.json
@@ -81,9 +80,8 @@ import Foundation
         }
         UserDefaults.standard.setVolatileDomain([:], forName: UserDefaults.argumentDomain)
         var preset = input
-        for (flags, low, normal) in [("flat", "flat,compact-river", "flat"), ("safe", "safe,compact-river", "safe"),
-                                     ("memory", "flat,compact-river", "memory"),
-                                     ("flat,compact-river", "flat,compact-river", "flat,compact-river,no-compact-river")] {
+        for (flags, low, normal) in [("flat", "flat,compact-river", "flat"), ("recursive", "flat,compact-river", "recursive"),
+                                     ("flat,compact-river", "flat,compact-river", "flat")] {
             solverOptimizationOverride = flags
             preset.lowMemory = true; assert(preset.solverOptions == low)
             preset.lowMemory = false; assert(preset.solverOptions == normal)
@@ -104,8 +102,7 @@ import Foundation
                 fatalError("Invalid budget accepted")
             } catch { assert(!fm.fileExists(atPath: output.path)) }
         }
-        // Reset cancellation must work without a timeout, including a process
-        // ignoring SIGTERM. A fresh controller must allow the next solve.
+        // Cancelling works without a timeout, even when the process ignores SIGTERM.
         let cancellable = directory.appendingPathComponent("cancelled")
         try "#!/bin/sh\ntrap '' TERM\nprintf ready > ready.txt\nexec /bin/sleep 60\n".write(to: binary, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
@@ -125,7 +122,7 @@ import Foundation
         assert(ProcessInfo.processInfo.systemUptime - start < 8)
         try "#!/bin/sh\nprintf '%s' '{\"strategy\":{}}' > result.json\n".write(to: binary, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
-        let next = directory.appendingPathComponent("after-reset")
+        let next = directory.appendingPathComponent("after-cancel")
         try runSolver(home: home, script: request, output: next, control: SolverControl())
         let preCancelled = SolverControl(); preCancelled.cancel()
         do {
@@ -133,6 +130,6 @@ import Foundation
             fatalError("Pre-cancelled solve accepted")
         } catch { assert(error is SolverCancelled, String(describing: error)) }
         print("Cancellation passed: no-deadline wait, forced stop, pre-launch cancel and fresh-controller restart.")
-        print("Storage budget passed: exact/legacy estimates, rounding, validation, typed failure, identical-request retry, environment and saved setup.")
+        print("Storage budget passed: estimates, rounding, validation, typed failure, identical-request retry, environment and saved setup.")
     }
 }

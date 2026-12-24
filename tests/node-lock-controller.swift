@@ -1,4 +1,5 @@
 import AppKit
+@testable import Sui
 
 @main struct NodeLockControllerChecks {
     static func main() throws {
@@ -7,12 +8,11 @@ import AppKit
         let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: temp) }
         let home = URL(fileURLWithPath: CommandLine.arguments[1])
-        let desktop = Desktop(root: home, spots: [], initial: nil, remainder: "fold", raiseBB: nil,
+        let desktop = Desktop(root: home,
                               solveCache: SolveCache(directory: temp.appendingPathComponent("cache")),
                               studyStore: HandStudyStore(directory: temp.appendingPathComponent("hands")))
         desktop.window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 800),
                                   styleMask: [.titled], backing: .buffered, defer: false)
-        desktop.mode.addItems(withTitles: ["Preflop", "Postflop"])
         desktop.mode.selectItem(at: 1)
         var input = try PostflopInput(board: "Qs,8d,7h,2c,3s", pot: "4", stack: "2", ip: "KJo", oop: "AA")
         input.betSizes = [.allin]
@@ -31,7 +31,6 @@ import AppKit
             button.tag = index; button.state = size == .allin ? .on : .off
             return button
         }
-        desktop.raiseLimitPicker.addItems(withTitles: ["0", "1", "2"])
         desktop.raiseLimitPicker.selectItem(at: 0)
         desktop.storageBudget.stringValue = "1"
         desktop.selectedBoard = input.board

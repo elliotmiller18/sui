@@ -47,9 +47,7 @@ for TABLE in "$DEST"/resources/compairer/*.txt.gz; do
 done
 cp "$LLVM_ROOT/LICENSE.TXT" "$DEST/OpenMP-LICENSE.txt"
 cp vendor/TexasSolver-console/LICENSE "$DEST/TexasSolver-LICENSE"
-cp vendor/TexasSolver-console/ext/fmt/LICENSE.rst "$DEST/fmt-LICENSE"
 # Include corresponding fork sources and the build recipe with the local app.
 tar -czf "$DEST/solver-source.tar.gz" scripts/solver scripts/build-solver.sh \
     vendor/TexasSolver-console/src vendor/TexasSolver-console/include \
-    vendor/TexasSolver-console/ext/fmt vendor/TexasSolver-console/LICENSE \
-    vendor/TexasSolver-console/SUI-FORK.md
+    vendor/TexasSolver-console/LICENSE vendor/TexasSolver-console/SUI-FORK.md

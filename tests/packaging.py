@@ -19,7 +19,6 @@ assert not (home / 'resources/outputs').exists()
 assert not list((home / 'resources').rglob('*.gz'))
 assert (home / 'TexasSolver-LICENSE').is_file()
 assert (home / 'OpenMP-LICENSE.txt').is_file()
-assert (home / 'fmt-LICENSE').is_file()
 with tarfile.open(home / 'solver-source.tar.gz') as archive:
     names = archive.getnames()
     assert 'vendor/TexasSolver-console/src/GameTree.cpp' in names
@@ -66,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix='sui-engine-errors-') as directory:
     ]:
         (tables / 'card5_dic_sorted.txt').write_bytes(payload)
         invalid = subprocess.run([str(home / 'console_solver'), '-i', 'input.txt', '-r', str(work),
-                                  '--optimizations', 'safe'], cwd=work, env=env,
+                                  '--optimizations', 'recursive'], cwd=work, env=env,
                                  text=True, capture_output=True, timeout=10)
         assert invalid.returncode == 1 and message in invalid.stderr, invalid.stderr
 print('Packaging passed: lookup hashes, clean resources, licenses, source, relative OpenMP and real memory rejection.')

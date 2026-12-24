@@ -20,9 +20,8 @@ struct SuiCommandDefinition {
     let menu: String
 }
 
-// App-owned actions share identifiers, names and dispatch across their surfaces.
-// Standard text editing stays on AppKit's responder chain. Shortcut assignments
-// follow the active range editor; see docs/interactions.md D01.
+// Menus, buttons and shortcuts share one catalog, availability check and dispatch.
+// Standard text editing stays on AppKit's responder chain.
 final class SuiCommands: NSObject, NSMenuItemValidation {
     static let definitions: [SuiCommandDefinition] = [
         .init(id: .editUndo, title: "Undo", menu: "Edit"),
@@ -99,8 +98,7 @@ final class SuiCommands: NSObject, NSMenuItemValidation {
     }
     func editMenuItems() -> [NSMenuItem] {
         let items = Self.definitions.filter { $0.menu == "Edit" }.map { definition -> NSMenuItem in
-            let item = NSMenuItem(title: definition.title, action: #selector(invoke(_:)), keyEquivalent: "")
-            item.representedObject = definition.id.rawValue; item.target = self
+            let item = menuItem(definition)
             menuItems[definition.id] = item; return item
         }
         refreshShortcuts(); return items

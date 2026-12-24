@@ -1,4 +1,5 @@
 import AppKit
+@testable import Sui
 
 @main struct RangeSelectionChecks {
     static func main() throws {
@@ -83,12 +84,9 @@ import AppKit
         let solver = URL(fileURLWithPath: CommandLine.arguments[1])
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("sui-group-edit-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temp) }
-        let desktop = Desktop(root: solver.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"), spots: [], initial: nil, remainder: "fold", raiseBB: nil,
+        let desktop = Desktop(root: solver.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"),
                               solveCache: SolveCache(directory: temp.appendingPathComponent("cache")), studyStore: HandStudyStore(directory: temp.appendingPathComponent("hands")))
         desktop.window = window
-        desktop.mode.addItems(withTitles: ["Preflop","Postflop"])
-        desktop.tableSize.addItem(withTitle: "6 players"); desktop.tableSize.lastItem?.tag = 6
-        desktop.stakesPicker.addItems(withTitles: ["NL50","NL500","Unraked"])
         desktop.rangeStore = try PreflopRangeStore(directory: temp)
         let pre = try Preflop(root: solver.appendingPathComponent("preflop"), players: 6, stakes: "NL50")
         desktop.preflop = pre; try pre.beginRangeEdit()

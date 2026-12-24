@@ -1,20 +1,14 @@
 import Foundation
 import Darwin
 
-// Optional CLI experiment selection; fixed before any solver is launched.
+// From --solver-optimizations; fixed before any solver is launched.
 var solverOptimizationOverride: String?
 
 var launchSolverOptions: String {
     let flags = solverOptimizationOverride ?? ProcessInfo.processInfo.environment["SUI_SOLVER_OPTIMIZATIONS"]
     return flags.flatMap { $0.isEmpty ? nil : $0 } ?? "flat"
 }
-
-// Presets reset the engine's precision flags. Honor the last active switch.
-func usesCompactRiver(_ flags: String) -> Bool {
-    flags.split(separator: ",").last {
-        ["flat", "safe", "memory", "all", "none", "baseline", "compact-river", "no-compact-river"].contains($0)
-    } == "compact-river"
-}
+var launchUsesLowMemory: Bool { launchSolverOptions.split(separator: ",").contains("compact-river") }
 
 // A preference for this Mac, not part of a solve. Results do not depend on it.
 let solverThreadsKey = "solverThreads"
@@ -24,7 +18,6 @@ var solverThreads: Int {
     return min(saved > 0 ? saved : 8, solverThreadLimit)
 }
 
-// Written for Sui by us: the initial budget stays conservative, but is adjustable.
 var defaultSolverStorageBudgetGiB: Double {
     max(0.25, min(8, Double(ProcessInfo.processInfo.physicalMemory) / 1073741824 / 2))
 }
@@ -39,20 +32,12 @@ struct SolverStorageLimit: Error, CustomStringConvertible {
     init?(log: String, budgetGiB: Double, logURL: URL) {
         let lines = log.components(separatedBy: .newlines)
         guard let message = lines.first(where: { $0.hasPrefix("SUI_MEMORY_LIMIT:") }) else { return nil }
-        func number(after prefix: String) -> Double? {
-            guard let line = lines.first(where: { $0.hasPrefix(prefix) }),
-                  let value = Double(line.dropFirst(prefix.count).split(separator: " ").first ?? ""),
-                  value.isFinite, value > 0 else { return nil }
-            return value
-        }
-        // New engines report full precision; old engines print MiB to one decimal.
-        // Include that rounding uncertainty when suggesting a legacy retry budget.
-        let exact = number(after: "SUI_MEMORY_REQUIRED_MB: ")
-        let legacy = number(after: "Sui estimated strategy storage: ").map { $0 + 0.05 }
-        guard let requiredMB = exact ?? legacy else { return nil }
+        let prefix = "SUI_MEMORY_REQUIRED_MB: "
+        guard let requiredMB = lines.first(where: { $0.hasPrefix(prefix) }).flatMap({ Double($0.dropFirst(prefix.count)) }),
+              requiredMB.isFinite, requiredMB > 0 else { return nil }
         self.requiredGiB = requiredMB / 1024
         self.budgetGiB = budgetGiB; self.logURL = logURL
-        self.message = String(message.dropFirst("SUI_MEMORY_LIMIT: ".count)).replacingOccurrences(of: "strategy storage", with: "strategy RAM").replacingOccurrences(of: "solver budget", with: "solver RAM budget")
+        self.message = String(message.dropFirst("SUI_MEMORY_LIMIT: ".count))
     }
 }
 
@@ -124,7 +109,7 @@ final class SolverControl {
         lock.unlock()
         if let active = active { stop(active) }
     }
-    // Written for Sui by us: Reset must also stop a solver that ignores SIGTERM.
+    // Escalates when the solver ignores SIGTERM.
     private func stop(_ process: Process) {
         guard process.isRunning else { return }
         process.terminate()
@@ -160,21 +145,17 @@ func runSolver(home: URL, script: String, output: URL, seconds: Double? = nil, c
     try Data().write(to: logURL)
     let log = try FileHandle(forWritingTo: logURL); defer { try? log.close() }
     let process = Process(); process.executableURL = binary
-    // Kernel closes this writer even on SIGABRT/SIGKILL, unlike AppKit callbacks.
+    // The solver exits when this pipe closes, which the kernel does however the app dies.
     let lifetimePipe: Pipe? = control == nil ? nil : Pipe()
     defer { try? lifetimePipe?.fileHandleForWriting.close() }
-    // Written for Sui by us: pass the chosen budget; never silently raise it.
     var environment = ProcessInfo.processInfo.environment
     environment["SUI_SOLVER_MEMORY_LIMIT_MB"] = String(storageBudgetGiB * 1024)
     environment["SUI_SOLVER_OPTIMIZATIONS"] = options
     let previewPipe = livePreview && control != nil ? Pipe() : nil
-    environment.removeValue(forKey: "SUI_SOLVER_PREVIEW_PATH")
-    environment.removeValue(forKey: "SUI_SOLVER_PREVIEW_STDOUT")
-    if livePreview {
+    if previewPipe != nil {
         environment["SUI_SOLVER_EXPORT_EV"] = "1"
-        if previewPipe != nil { environment["SUI_SOLVER_PREVIEW_STDOUT"] = "1" }
-        else { environment["SUI_SOLVER_PREVIEW_PATH"] = "preview.json" }
-    }
+        environment["SUI_SOLVER_PREVIEW_STDOUT"] = "1"
+    } else { environment.removeValue(forKey: "SUI_SOLVER_PREVIEW_STDOUT") }
     if let control = control {
         environment["SUI_SOLVER_STOP_PATH"] = "stop-request"
         try control.attachStopFile(output.appendingPathComponent("stop-request"))
@@ -222,9 +203,6 @@ func runSolver(home: URL, script: String, output: URL, seconds: Double? = nil, c
     if process.terminationStatus != 0 {
         let contents = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
         if let limit = SolverStorageLimit(log: contents, budgetGiB: storageBudgetGiB, logURL: logURL) { throw limit }
-        if let message = contents.components(separatedBy: .newlines).first(where: { $0.hasPrefix("SUI_MEMORY_LIMIT:") }) {
-            throw Failure(String(message.dropFirst("SUI_MEMORY_LIMIT: ".count)) + " Inspect \(logURL.path)")
-        }
         if process.terminationReason == .uncaughtSignal && process.terminationStatus == SIGKILL {
             throw Failure("Solver was killed (SIGKILL), possibly because it ran out of memory. No strategy accepted. Inspect \(logURL.path)")
         }

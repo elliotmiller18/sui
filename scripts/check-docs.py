@@ -30,8 +30,6 @@ for name, title, menu in definitions:
     if rows.get(ids[name]) != expected:
         errors.append(f"{ids[name]}: expected documented label '{expected}'")
 
-# Check published Sui docs. Local profiling archives and upstream dependency
-# documentation retain their original references.
 docs = [
     ROOT / "README.md",
     ROOT / "THIRD_PARTY_NOTICES.md",
@@ -39,7 +37,6 @@ docs = [
     *sorted((ROOT / "assets/solver").rglob("*.md")),
     ROOT / "vendor/TexasSolver-console/README.md",
     ROOT / "vendor/TexasSolver-console/SUI-FORK.md",
-    *sorted((ROOT / "vendor/TexasSolver-console/multiway").glob("*.md")),
 ]
 
 def without_examples(text):

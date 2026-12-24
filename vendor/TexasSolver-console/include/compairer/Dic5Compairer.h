@@ -1,47 +1,21 @@
-//
-// Created by Xuefeng Huang on 2020/1/29.
-//
-
 #ifndef TEXASSOLVER_DIC5COMPAIRER_H
 #define TEXASSOLVER_DIC5COMPAIRER_H
+#include <cstdint>
+#include <string>
+#include <vector>
 
-#include <map>
-#include <set>
-#include <fstream>
-#include <unordered_map>
-#include "Compairer.h"
-#include "library.h"
-#include "tools/progressbar.h"
-
-
-class Dic5Compairer:public Compairer{
-
+// Ranks hands from a text table of every five-card hand. Lower is stronger.
+class Dic5Compairer {
 public:
-    Dic5Compairer(string dic_dir,int lines);
-    static void validateDictionary(const string& path,int lines);
-
-    CompairResult compair(vector<Card> private_former, vector<Card> private_latter, vector<Card> public_board) override;
-
-    CompairResult compair(vector<int> private_former, vector<int> private_latter, vector<int> public_board) override;
-
-    int get_rank(vector<Card> private_hand, vector<Card> public_board) override;
-
-    int get_rank(vector<int> private_hand, vector<int> public_board) override;
-
-    int get_rank(uint64_t private_hand, uint64_t public_board) override;
-
+    // Reads the table for "holdem" or "shortdeck".
+    Dic5Compairer(const std::string& resources, const std::string& mode);
+    // The best five-card rank among 5 to 7 cards, given as a card mask.
+    int rank(uint64_t cards) const;
+    // Checks the loaded table against an independent reading of its source.
+    static void validate(const std::string& resources, const std::string& mode);
 
 private:
-    //unordered_map<set<string>,int> card2rank;
-    unordered_map<uint64_t,int> cardslong2rank;
-    vector<uint16_t> denseRanks;
-    static size_t denseIndex(uint64_t mask);
-    int denseRank(uint64_t mask) const;
-    int getRank(vector<Card> cards);
-    int getRank(vector<int> cards);
-    static CompairResult compairRanks(int rank_former,int rank_latter);
-
+    std::vector<uint16_t> ranks; // by combinatorial index, UINT16_MAX when absent
 };
-
 
 #endif //TEXASSOLVER_DIC5COMPAIRER_H

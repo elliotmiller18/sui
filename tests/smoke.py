@@ -50,16 +50,15 @@ with tempfile.TemporaryDirectory(prefix='sui smoke ') as temp:
     run(*solve, '--out', root / 'new run')
     assert (root / 'new run/result.json').exists()
     fake.write_text("#!/bin/sh\nprintf '{\"strategy\":{}}' > result.json\nprintf '%s' \"$SUI_SOLVER_OPTIMIZATIONS\" > selected-flags\n")
-    run(*solve, '--out', root / 'optimized run', '--solver-optimizations', 'safe')
-    assert (root / 'optimized run/selected-flags').read_text() == 'safe'
+    run(*solve, '--out', root / 'optimized run', '--solver-optimizations', 'recursive')
+    assert (root / 'optimized run/selected-flags').read_text() == 'recursive'
 
     assert not (root / 'old.json').exists()
     run(*solve, '--out', root / 'new run', ok=False)
     fake.write_text('#!/bin/sh\nexec /bin/sleep 10\n')
     assert 'timed out' in run(*solve, '--out', root / 'timeout', '--timeout', '0.1', ok=False).stderr
-    # Written for Sui by us: memory rejection and external kills need useful errors.
-    fake.write_text('#!/bin/sh\nprintf "SUI_MEMORY_LIMIT: Estimated strategy storage exceeds the solver budget.\\n"\nexit 1\n')
-    assert 'Estimated strategy storage exceeds' in run(*solve, '--out', root / 'memory', ok=False).stderr
+    fake.write_text('#!/bin/sh\nprintf "SUI_MEMORY_REQUIRED_MB: 9000\\nSUI_MEMORY_LIMIT: Estimated strategy RAM exceeds the budget.\\n"\nexit 1\n')
+    assert 'Estimated strategy RAM exceeds' in run(*solve, '--out', root / 'memory', ok=False).stderr
     fake.write_text('#!/bin/sh\nkill -9 $$\n')
     assert 'SIGKILL' in run(*solve, '--out', root / 'killed', ok=False).stderr
 print('Smoke passed: parsing, mixed frequencies, validation, isolated runner, timeout.')

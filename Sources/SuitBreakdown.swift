@@ -1,6 +1,5 @@
 import AppKit
 
-// Written for Sui by us: each compact suit cell owns its native hover tooltip.
 final class ComboCell: NSView {
     let combo: ComboBreakdown
     let actions: [String]

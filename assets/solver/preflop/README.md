@@ -27,8 +27,8 @@ documented in the mirror uses 3x IP / 5x OOP 3-bets (minimum 7 BB), rounded
 2x IP / 2.5x OOP 4-bets and 100 BB 5-bets.
 
 For 3–8 players, the app reuses the corresponding position charts with absent
-early seats omitted. The user explicitly accepted this, and the main window
-labels it. These are not separately solved table sizes. Source positions run
+early seats omitted, and says so in the chart tooltip. These are not separately
+solved table sizes. Source positions run
 EP1, EP2, EP3, LJ, HJ, CO, BTN, SB, BB. Sui uses UTG names for early seats and
 HJ for hijack. Source ranges retain their assumptions about players behind
 entering the pot. Automatic folds after two entrants only restrict navigation.
@@ -49,8 +49,8 @@ for pairs/suited/offsuit hands.
 
 SolvePoker uses 5% rake / 2 BB cap, and its SB tree includes limps. Settings
 differ, so this is a sanity comparison, not exact per-hand validation. A second
-independent source with matching settings was not obtained for every size;
-no such verification is claimed. The user accepted using one credible source.
+independent source with matching settings was not obtained for every size, and
+no such verification is claimed.
 
 ## Heads-up: SolvePoker
 
@@ -64,8 +64,8 @@ The provider reports MonkerSolver, 1,634,980,577,280 iterations, 100 BB, no ante
 shoves. Sui retains the source's percentage precision (often 0.5 or 0.1 points).
 Published headline frequencies: BTN raises 69.1%, limps 17.1%; BB versus the
 raise 3-bets 24.6%, calls 33.8%. This is a dedicated HU solution, not a
-six-player blind battle. SB is the button and BB acts first postflop. The rake
-is shown explicitly in the main window; this is not NL500 HU rake.
+six-player blind battle. SB is the button and BB acts first postflop. This
+is not NL500 heads-up rake.
 
 ## Existing NL500 pack
 
@@ -102,5 +102,4 @@ Response grids divide cumulative action weights by the actor's prior range;
 the postflop bridge retains cumulative weights. Unreachable hands stay gray;
 residual reachable mass is Fold. The existing pack permits its original 0.002
 absolute rounding between nodes; new cash data retains original precision.
-HU percentages retain their published rounding tolerance. This fixes showing
-cumulative reach weights as conditional action frequencies.
+Heads-up percentages retain their published rounding tolerance.

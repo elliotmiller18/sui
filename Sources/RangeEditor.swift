@@ -27,7 +27,12 @@ enum DraftExitChoice {
     }
 }
 
-// An in-window overlay: background clicks cannot reach the range grid or toolbar.
+extension NSView {
+    // Open overlays, topmost last.
+    var overlays: [RangeOverlay] { subviews.compactMap { $0 as? RangeOverlay } }
+}
+
+// An in-window modal: clicks and commands cannot reach the workspace behind it.
 class RangeOverlay: NSView {
     let panel=NSStackView()
     let message=NSTextField(labelWithString: "")
@@ -43,14 +48,14 @@ class RangeOverlay: NSView {
     var hasUnsavedChanges: Bool { false }
     func saveDraftForExit(completion: @escaping (Bool) -> Void) { completion(false) }
     override var acceptsFirstResponder: Bool { true }
+    private var isTopmost: Bool { superview?.overlays.last === self }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad])
         guard let key = event.charactersIgnoringModifiers?.lowercased() else { return super.performKeyEquivalent(with: event) }
-        if event.keyCode == 53, flags.isEmpty,
-           superview?.subviews.compactMap({ $0 as? RangeOverlay }).last === self,
+        if event.keyCode == 53, flags.isEmpty, isTopmost,
            let grid = window?.firstResponder as? Grid, grid.clearHandSelection() { return true }
         if key == "z" && (flags == .command || flags == [.command,.shift]) {
-            guard superview?.subviews.compactMap({ $0 as? RangeOverlay }).last === self else { return false }
+            guard isTopmost else { return false }
             let redo = flags.contains(.shift)
             if let text = window?.firstResponder as? NSTextView, text.isEditable {
                 if redo { if text.undoManager?.canRedo == true { text.undoManager?.redo() } }
@@ -60,7 +65,7 @@ class RangeOverlay: NSView {
         }
         guard flags == .command, key == "s" || key == "o" else { return super.performKeyEquivalent(with: event) }
         // Only the top overlay owns these keys, including when a text field is focused.
-        guard superview?.subviews.compactMap({ $0 as? RangeOverlay }).last === self else { return false }
+        guard isTopmost else { return false }
         if key == "s" { saveShortcut?() } else { loadShortcut?() }
         return true
     }
@@ -103,7 +108,7 @@ class RangeOverlay: NSView {
         let content = superview, host = window
         removeFromSuperview()
         if let focus = previousFocus as? NSView, focus.window === host { host?.makeFirstResponder(focus) }
-        else if let overlay = content?.subviews.compactMap({ $0 as? RangeOverlay }).last { host?.makeFirstResponder(overlay) }
+        else if let overlay = content?.overlays.last { host?.makeFirstResponder(overlay) }
         else { host?.makeFirstResponder(nil) }
         if let content = content { SuiCommands.refreshButtons(in: content) }
     }
@@ -135,8 +140,7 @@ final class RangePie: NSView {
         }
     }
 }
-// Reuses the old heading + following gap as a fixed viewport. Long summaries
-// shrink and wrap; extreme selections scroll inside it without resizing the panel.
+// Long summaries shrink, wrap, then scroll, so the panel never resizes.
 final class RangeSelectionTitle: NSScrollView {
     private let text = NSTextView()
     let summary: String

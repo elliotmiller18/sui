@@ -1,4 +1,5 @@
 import AppKit
+@testable import Sui
 
 @main struct StudyControllerChecks {
     static func main() throws {
@@ -11,15 +12,10 @@ import AppKit
         let root = solver.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake")
         let cache = SolveCache(directory: temp.appendingPathComponent("strategies"))
         let store = HandStudyStore(directory: temp.appendingPathComponent("hands"))
-        let desktop = Desktop(root: root, spots: [], initial: nil, remainder: "fold", raiseBB: nil, solveCache: cache, studyStore: store)
+        let desktop = Desktop(root: root, solveCache: cache, studyStore: store)
         // Exercise controller/storage without showing a window or touching user data.
         desktop.window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 1180,height: 900), styleMask: [.titled], backing: .buffered, defer: false)
-        desktop.mode.addItems(withTitles: ["Preflop","Postflop"])
-        for count in 2...9 { desktop.tableSize.addItem(withTitle: "\(count)"); desktop.tableSize.lastItem?.tag = count }
-        desktop.tableSize.selectItem(withTag: 6)
-        desktop.stakesPicker.addItems(withTitles: ["NL50","NL500","Unraked"])
         desktop.configureHistory()
-        desktop.raiseLimitPicker.addItems(withTitles: ["0","1","2"])
         let pre = try Preflop(root: solver.appendingPathComponent("preflop"), players: 6, stakes: "NL50")
         try pre.advance("Raise to 2.5bb")
         while pre.actor != "BB" { try pre.advance("Fold") }
@@ -40,7 +36,7 @@ import AppKit
             let output = temp.appendingPathComponent(UUID().uuidString)
             try fm.createDirectory(at: output, withIntermediateDirectories: true)
             try JSONSerialization.data(withJSONObject: fixture).write(to: output.appendingPathComponent("result.json"))
-            let identity = try SolveCache.identity(input: input, engine: "fixture", options: "baseline")
+            let identity = try SolveCache.identity(input: input, engine: "fixture", options: "flat")
             let saved = try cache.save(input: input, output: output, identity: identity)
             desktop.postflop = try Postflop(input: input, output: saved.directory)
             try desktop.recordStreet(input: input, output: saved.directory, handoff: handoff, parentID: tip)
@@ -97,21 +93,21 @@ import AppKit
         // Rewinding into preflop restores the controls for that decision.
         desktop.rangeStore = try PreflopRangeStore(directory: temp.appendingPathComponent("ranges"))
         assert(desktop.commands.execute(.rangeEdit))
-        assert(desktop.preflop!.isEditingRange && desktop.resetButton.title == "Use range")
+        assert(desktop.preflop!.isEditingRange && desktop.useOrCancelButton.title == "Use range")
         assert(desktop.saveRangeButton.isHidden && !desktop.rangeMenuCommands.contains(.rangeLoad))
         desktop.discardRangeChanges()
-        assert(!desktop.preflop!.isEditingRange && desktop.resetButton.isHidden)
+        assert(!desktop.preflop!.isEditingRange && desktop.useOrCancelButton.isHidden)
         assert(desktop.saveRangeButton.isHidden && desktop.rangeMenuCommands.contains(.rangeLoad))
         desktop.preflop = nil; desktop.postflop = nil; desktop.mode.selectItem(at: 1)
-        desktop.refreshRangePicker()
-        assert(desktop.resetButton.isHidden && desktop.saveRangeButton.isHidden && desktop.rangeMenuCommands.contains(.rangeLoad))
+        desktop.refreshHeader()
+        assert(desktop.useOrCancelButton.isHidden && desktop.saveRangeButton.isHidden && desktop.rangeMenuCommands.contains(.rangeLoad))
         let unraked = try Preflop(root: temp, players: 2, stakes: "Unraked")
-        try unraked.setMix([0,0,0,1], for: "AA"); try unraked.advance("Raise to 3bb")
-        try unraked.setMix([0,1,0,0], for: "KK"); try unraked.advance("Call")
+        try unraked.setMix([0,0,0,1], for: ["AA"]); try unraked.advance("Raise to 3bb")
+        try unraked.setMix([0,1,0,0], for: ["KK"]); try unraked.advance("Call")
         var manualStudy = HandStudy(name: "Unraked", players: 2, stakes: "Unraked", profiles: unraked.rangeProfiles, preflopActions: unraked.actionHistory, handoff: try unraked.handoff())
         manualStudy.history = unraked.actionHistory
         try desktop.openStudy(manualStudy)
-        assert(desktop.stakesPicker.titleOfSelectedItem == "Unraked" && desktop.rakePicker.selectedSegment == 2)
+        assert(desktop.stakes == "Unraked" && desktop.rakePicker.selectedSegment == 2)
         assert(desktop.pendingHandoff!.oopRange["KK"] == 1)
         assert(desktop.seatTile.seat == "BB" && desktop.opponentSeatTile.seat == "SB")
         desktop.rewindAction(0)

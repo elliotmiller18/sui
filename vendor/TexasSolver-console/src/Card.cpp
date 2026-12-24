@@ -1,208 +1,63 @@
-//
-// Created by Xuefeng Huang on 2020/1/28.
-//
-
 #include "Card.h"
+#include <cstdlib>
+#include <set>
+#include <sstream>
+#include <stdexcept>
 
-Card::Card(){}
-Card::Card(string card,int card_num_in_deck){
-    this->card = card;
-    this->card_int = Card::strCard2int(this->card);
-    this->card_number_in_deck = card_num_in_deck;
+using namespace std;
+
+namespace {
+const string ranks = "23456789TJQKA", suits = "cdhs";
 }
 
-Card::Card(string card){
-    this->card = card;
-    this->card_int = Card::strCard2int(this->card);
-    this->card_number_in_deck = -1;
+int parseCard(const string& text) {
+    const auto rank = text.size() == 2 ? ranks.find(text[0]) : string::npos;
+    const auto suit = text.size() == 2 ? suits.find(text[1]) : string::npos;
+    if (rank == string::npos || suit == string::npos) throw runtime_error("Invalid card: " + text);
+    return rank * 4 + suit;
 }
 
-string Card::getCard() {
-    return this->card;
+string cardName(int card) { return {ranks[card / 4], suits[card % 4]}; }
+
+vector<string> split(const string& text, char separator) {
+    vector<string> parts;
+    stringstream input(text);
+    for (string part; getline(input, part, separator);) parts.push_back(part);
+    return parts;
 }
 
-int Card::getCardInt() {
-    return this->card_int;
+string PrivateCards::toString() const {
+    return card1 > card2 ? cardName(card1) + cardName(card2) : cardName(card2) + cardName(card1);
 }
 
-int Card::getNumberInDeckInt(){
-    if(this->card_number_in_deck == -1)throw runtime_error("card number in deck cannot be -1");
-    return this->card_number_in_deck;
-}
-
-int Card::card2int(Card card) {
-    return strCard2int(card.getCard());
-}
-
-int Card::strCard2int(string card) {
-    char rank = card.at(0);
-    char suit = card.at(1);
-    if(card.length() != 2){
-        throw runtime_error( fmt::format("card {} not found",card));
-    }
-    return (rankToInt(rank) - 2) * 4 + suitToInt(suit);
-}
-
-string Card::intCard2Str(int card){
-    int rank = card / 4 + 2;
-    int suit = card - (rank-2)*4;
-    return Card::rankToString(rank) + Card::suitToString(suit);
-}
-
-uint64_t Card::boardCards2long(vector<string> cards) {
-    vector<Card> cards_objs(cards.size());
-    for(int i = 0;i < cards.size();i++){
-        cards_objs[i] = Card(cards[i]);
-    }
-    return Card::boardCards2long(cards_objs);
-}
-
-uint64_t Card::boardCard2long(Card& card){
-    return Card::boardInt2long(card.getCardInt());
-}
-
-uint64_t Card::boardCards2long(vector<Card>& cards){
-    std::vector<int> board_int(cards.size());
-    for(int i = 0;i < cards.size();i++){
-        board_int[i] = Card::card2int(cards[i]);
-    }
-    return Card::boardInts2long(board_int);
-}
-
-uint64_t Card::boardInt2long(int board){
-    // 这里hard code了一副扑克牌是52张
-    if(board < 0 || board >= 52){
-        throw runtime_error(fmt::format("Card with id {} not found",board));
-    }
-    // uint64_7 的range 在0 ~ + 2^ 64之间,所以不用太担心溢出问题
-    return ((uint64_t)(1) << board);
-}
-
-uint64_t Card::boardInts2long(const vector<int>& board){
-    if(board.size() < 1 || board.size() > 7){
-        throw runtime_error(fmt::format("Card length incorrect: {}",board.size()));
-    }
-    uint64_t board_long = 0;
-    for(int one_card: board){
-        // 这里hard code了一副扑克牌是52张
-        if(one_card < 0 || one_card >= 52){
-            throw runtime_error(fmt::format("Card with id {} not found",one_card));
+vector<PrivateCards> parseRange(const string& text, uint64_t board) {
+    vector<PrivateCards> range;
+    set<uint64_t> seen;
+    for (const auto& token : split(text, ',')) {
+        const auto fields = split(token, ':');
+        if (fields.empty() || fields.size() > 2) throw runtime_error("Invalid range entry: " + token);
+        const string& hand = fields[0];
+        const float weight = fields.size() == 2 ? atof(fields[1].c_str()) : 1;
+        if (!(weight > 0)) continue;
+        auto add = [&](int card1, int card2) {
+            const PrivateCards cards{card1, card2, weight};
+            if (cards.mask() & board) return;
+            if (card1 == card2 || !seen.insert(cards.mask()).second)
+                throw runtime_error("Repeated card or hand in range: " + token);
+            range.push_back(cards);
+        };
+        if (hand.size() == 4) {
+            add(parseCard(hand.substr(0, 2)), parseCard(hand.substr(2)));
+            continue;
         }
-        // uint64_7 的range 在0 ~ + 2^ 64之间,所以不用太担心溢出问题
-        board_long += ((uint64_t)(1) << one_card);
+        const char kind = hand.size() == 3 ? hand[2] : ' ';
+        const bool pair = hand.size() > 1 && hand[0] == hand[1];
+        if (hand.size() < 2 || hand.size() > 3 || (kind != ' ' && kind != 's' && kind != 'o') || (pair && kind == 's'))
+            throw runtime_error("Invalid hand in range: " + token);
+        for (int i = 0; i < 4; ++i)
+            for (int j = pair ? i + 1 : 0; j < 4; ++j)
+                if (kind == ' ' || (kind == 's') == (i == j))
+                    add(parseCard({hand[0], suits[i]}), parseCard({hand[1], suits[j]}));
     }
-    return board_long;
-}
-
-/*
-long Card::privateHand2long(PrivateCards one_hand){
-    return boardInts2long(new int[]{one_hand.card1,one_hand.card2});
-}
- */
-
-vector<int> Card::long2board(uint64_t board_long) {
-    vector<int> board;
-    board.reserve(7);
-    for(int i = 0;i < 52;i ++){
-        // 看二进制最后一位是否为1
-        if((board_long & 1) == 1){
-            board.push_back(i);
-        }
-        board_long = board_long >> 1;
-    }
-    if (board.size() < 1 || board.size() > 7){
-        throw runtime_error(fmt::format("board length not correct, board length {}",board.size()));
-    }
-    return board;
-}
-
-vector<Card> Card::long2boardCards(uint64_t board_long){
-        vector<int> board = long2board(board_long);
-        vector<Card> board_cards(board.size());
-        for(int i = 0;i < board.size();i ++){
-            int one_board = board[i];
-            board_cards[i] = Card(intCard2Str(one_board));
-        }
-        if (board_cards.size() < 1 || board_cards.size() > 7){
-            throw runtime_error(fmt::format("board length not correct, board length {}",board_cards.size()));
-        }
-        vector<Card> retval(board_cards.size());
-        for(int i = 0;i < board_cards.size();i ++){
-            retval[i] = board_cards[i];
-        }
-        return retval;
-}
-
-string Card::suitToString(int suit)
-{
-    switch(suit)
-    {
-        case 0: return "c";
-        case 1: return "d";
-        case 2: return "h";
-        case 3: return "s";
-        default: return "c";
-    }
-}
-
-string Card::rankToString(int rank)
-{
-    switch(rank)
-    {
-        case 2: return "2";
-        case 3: return "3";
-        case 4: return "4";
-        case 5: return "5";
-        case 6: return "6";
-        case 7: return "7";
-        case 8: return "8";
-        case 9: return "9";
-        case 10: return "T";
-        case 11: return "J";
-        case 12: return "Q";
-        case 13: return "K";
-        case 14: return "A";
-        default: return "2";
-    }
-}
-
-int Card::rankToInt(char rank)
-{
-    switch(rank)
-    {
-        case '2': return 2;
-        case '3': return 3;
-        case '4': return 4;
-        case '5': return 5;
-        case '6': return 6;
-        case '7': return 7;
-        case '8': return 8;
-        case '9': return 9;
-        case 'T': return 10;
-        case 'J': return 11;
-        case 'Q': return 12;
-        case 'K': return 13;
-        case 'A': return 14;
-        default: return 2;
-    }
-}
-
-int Card::suitToInt(char suit)
-{
-    switch(suit)
-    {
-        case 'c': return 0; // 梅花
-        case 'd': return 1; // 方块
-        case 'h': return 2; // 红桃
-        case 's': return 3; // 黑桃
-        default: return 0;
-    }
-}
-
-vector<string> Card::getSuits(){
-    return {"c","d","h","s"};
-}
-
-string Card::toString() {
-    return this->card;
+    return range;
 }

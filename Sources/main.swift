@@ -1,7 +1,7 @@
 import AppKit
 
 let help = """
-Sui — native preflop range viewer + TexasSolver runner
+Sui — preflop ranges and a postflop solver
 
   sui [view] [--position BTN] [--spot ID]
   sui list [--ranges DIR] [--position BTN]
@@ -12,8 +12,8 @@ Sui — native preflop range viewer + TexasSolver runner
 
 postflop solves a 1/3 and 1.5x pot tree (capped at all-in) and opens its clickable result.
 Solves have no time limit unless --timeout is supplied.
---solver-optimizations baseline|safe|memory|all|FLAG,... selects experimental solver paths.
-The default is safe. SUI_SOLVER_OPTIMIZATIONS also works when launching the app.
+--solver-optimizations flat|flat,compact-river|recursive selects the engine. Default: flat.
+SUI_SOLVER_OPTIMIZATIONS sets the same option when launching the app.
 Range arguments accept file paths or range text (e.g. AA,AKs).
 
 view/export options:
@@ -22,9 +22,8 @@ view/export options:
 
 list and export write JSON to stdout. Errors go to stderr with exit code 1.
 --spot is an exact ID from list. Export requires it when multiple spots match.
-The app starts UTG with bundled 100bb NL50-style charts; Table selects 2–9 players.
-list/export inspect the original six-player NL500 files or a custom folder.
-Preflop is imported library data; TexasSolver itself only solves postflop.
+list/export read the six-player NL500 files unless --ranges names another folder.
+Preflop charts are imported data. Only postflop is solved.
 """
 func main() throws {
     var args = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn_") }
@@ -65,7 +64,7 @@ func main() throws {
         let solved = try solvePostflop(input, home: home, output: output, timeout: try solveTimeout())
         print(output.path)
         let app = NSApplication.shared
-        let delegate = Desktop(root: home.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"), spots: [], initial: nil, remainder: "fold", raiseBB: nil, postflop: solved)
+        let delegate = Desktop(root: home.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"), postflop: solved)
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
         return
@@ -88,7 +87,7 @@ func main() throws {
     let current = try chart(selected, remainder: remainder, raiseBB: options["--raise-bb"])
     if command == "export" { print(try json(current)); return }
     let app = NSApplication.shared
-    let delegate = Desktop(root: root, spots: all, initial: options["--spot"] != nil || options["--position"] != nil ? selected : nil, remainder: remainder, raiseBB: options["--raise-bb"])
+    let delegate = Desktop(root: root, initial: options["--spot"] != nil || options["--position"] != nil ? selected : nil, remainder: remainder, raiseBB: options["--raise-bb"])
     app.delegate = delegate
     withExtendedLifetime(delegate) { app.run() }
 }

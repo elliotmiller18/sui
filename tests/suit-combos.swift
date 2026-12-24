@@ -1,4 +1,5 @@
 import Foundation
+@testable import Sui
 
 @main struct SuitComboChecks {
     static func main() throws {
@@ -86,37 +87,13 @@ import Foundation
         catch let error as Failure { assert(error.description == "Action is unavailable") }
         assert(imported.actionHistory == invalidHistory)
 
+        // A repeated street replaces later ones unless the caller keeps them.
         let history = StreetSolveHistory()
-        let flopDirectory = output.appendingPathComponent("cached-flop")
-        let turnDirectory = output.appendingPathComponent("cached-turn")
-        let alternateDirectory = output.appendingPathComponent("alternate-turn")
-        let repeatedDirectory = output.appendingPathComponent("repeated-turn")
-        let importedDirectory = output.appendingPathComponent("imported-river")
-        for directory in [flopDirectory, turnDirectory, alternateDirectory, repeatedDirectory, importedDirectory] {
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-            try Data("{}".utf8).write(to: directory.appendingPathComponent("result.json"))
-        }
-        history.remember(input, output: flopDirectory, owned: true)
-        history.remember(nextInput, output: turnDirectory, owned: true)
-        history.remember(input, output: flopDirectory, owned: true, preservingLater: true)
-        assert(history.entries[4]?.output == turnDirectory)
-        var alternate = nextInput; alternate.betSizes = [.quarter]
-        history.remember(alternate, output: alternateDirectory, owned: true)
-        history.remember(nextInput, output: repeatedDirectory, owned: true)
-        assert(history.entries[4]?.output == repeatedDirectory)
-        assert(fm.fileExists(atPath: turnDirectory.path))
-        var budgetOnly = input; budgetOnly.storageBudgetGiB += 1
-        history.discardDifferentFlop(budgetOnly)
-        assert(history.entries[3]?.output == flopDirectory)
-        let riverInput = PostflopInput(board: nextInput.board + ["3c"], pot: nextInput.pot, stack: nextInput.stack, ip: nextInput.ip, oop: nextInput.oop, seats: [nextInput.ipSeat, nextInput.oopSeat])
-        history.remember(riverInput, output: importedDirectory, owned: false)
-        history.discardDifferentFlop(input)
-        assert(fm.fileExists(atPath: flopDirectory.path) && history.entries.count == 3)
-        let differentFlop = try PostflopInput(board: "As,8d,7h", pot: "6.5", stack: "20.5", ip: "AKs,AKo", oop: "JTs")
-        history.discardDifferentFlop(differentFlop)
-        assert(history.entries.isEmpty)
-        assert(!fm.fileExists(atPath: flopDirectory.path) && !fm.fileExists(atPath: turnDirectory.path) && !fm.fileExists(atPath: alternateDirectory.path))
-        assert(!fm.fileExists(atPath: repeatedDirectory.path) && fm.fileExists(atPath: importedDirectory.path))
+        history.remember(input, output: output); history.remember(nextInput, output: output)
+        history.remember(input, output: output, preservingLater: true)
+        assert(history.entries.count == 2)
+        history.remember(input, output: output)
+        assert(history.entries.keys.sorted() == [3])
         assert(rangeBorderSegments(for: ["AA"]).count==4)
         assert(rangeBorderSegments(for: ["AA","AKs"]).count==6)
         let square=rangeBorderSegments(for: ["AA","AKs","AKo","KK"])

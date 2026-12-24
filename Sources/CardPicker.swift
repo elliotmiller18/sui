@@ -1,6 +1,5 @@
 import AppKit
 
-// Written for Sui by us: use one four-color suit palette throughout the UI.
 func suitColoredText(_ text: String, font: NSFont, rankColor: NSColor = .white, dimmed: Bool = false) -> NSAttributedString {
     let result = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: rankColor])
     let palette: [(String, NSColor)] = [("♣", .systemGreen), ("♦", .systemBlue), ("♥", .systemRed), ("♠", .black)]
@@ -19,7 +18,7 @@ func suitColoredText(_ text: String, font: NSFont, rankColor: NSColor = .white, 
     return result
 }
 
-// Written for Sui by us: share picker card rendering with the board header.
+// A card in the picker, or a plain tile in the board header.
 final class CardButton: NSButton {
     var displayOnly = false
     override func hitTest(_ point: NSPoint) -> NSView? { displayOnly ? nil : super.hitTest(point) }
@@ -40,7 +39,6 @@ final class CardButton: NSButton {
     }
 }
 
-// A fixed-size sheet; selecting cards never changes the main window's layout.
 final class CardPicker: NSObject {
     private let alert = NSAlert()
     private let minimum: Int

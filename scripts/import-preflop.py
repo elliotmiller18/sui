@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Written for Sui by us: extract public chart data without executing vendor JS.
+"""Extract public chart data without executing vendor JS.
 
 Pass Poker Trainer's 7698 range chunk and SolvePoker's DCQOc778 HU chunk.
 Source URLs and settings are recorded in assets/solver/preflop/README.md.

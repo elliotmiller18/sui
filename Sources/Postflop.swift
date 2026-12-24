@@ -1,6 +1,5 @@
 import Foundation
 
-// Written for Sui by us: selectable sizes are shared by setup, labels and solver input.
 enum PostflopBetSize: String, Codable, CaseIterable {
     case quarter, third, twoThirds, threeQuarters, oneAndHalf, triple, allin
     var percent: Double? {
@@ -84,13 +83,10 @@ struct PostflopInput: Codable {
     var storageBudgetGiB = defaultSolverStorageBudgetGiB
     // Older saved setups and direct CLI calls inherit the launch options.
     var lowMemory: Bool?
+    // Part of a saved solve's identity.
     var solverOptions: String {
-        let flags = launchSolverOptions
-        guard let lowMemory, lowMemory != usesCompactRiver(flags) else { return flags }
-        guard lowMemory else { return flags + ",no-compact-river" }
-        // Other presets change precision, which compact averages cannot share.
-        let preset = flags.split(separator: ",").last { ["flat", "safe", "memory", "all", "none", "baseline"].contains($0) }
-        return preset == "safe" ? "safe,compact-river" : "flat,compact-river"
+        guard let lowMemory, lowMemory != launchUsesLowMemory else { return launchSolverOptions }
+        return lowMemory ? "flat,compact-river" : "flat"
     }
     let board: [String]
     let pot: Double
@@ -140,11 +136,10 @@ struct PostflopInput: Codable {
                 if betSizes.contains(.allin) { lines.append("set_bet_sizes \(player),\(street),allin") }
             }
         }
-        // Solve future play, but export only this street. Re-solve after a card is chosen.
-        // Written for Sui by us: use a 2% exploitability target for interactive solves.
-        // Written for Sui by us: upstream counts the opening bet as 1.
+        // The engine counts the opening bet as a raise.
         lines += ["set_allin_threshold 1", "set_raise_limit \(raiseLimit + 1)"]
         if describeStreet { return (lines + ["describe_street result.json"]).joined(separator: "\n") + "\n" }
+        // Later streets are solved but not exported. Choosing a card solves again.
         lines += ["build_tree", "set_thread_num \(threads)", "set_accuracy \(Self.targetExploitability)", "set_max_iteration \(Self.iterationLimit)", "set_print_interval 10", "set_use_isomorphism 0", "start_solve", "set_dump_rounds 1", "dump_result result.json"]
         return lines.joined(separator: "\n") + "\n"
     }
@@ -250,6 +245,8 @@ final class Postflop {
         return request
     }
     let resultPath: String
+    // Set once the result lives in the solve library.
+    var solveID: UUID? { UUID(uuidString: URL(fileURLWithPath: resultPath).lastPathComponent) }
     let convergence: String
     let seats: [String]
     var betSizes: [PostflopBetSize] { input.betSizes }
@@ -284,13 +281,12 @@ final class Postflop {
         let log = preview != nil ? "" : ((try? String(contentsOf: output.appendingPathComponent("solver.log"), encoding: .utf8)) ?? "")
         convergence = SolverProgress(lines: log.components(separatedBy: .newlines)).convergenceLine ?? "Convergence unavailable; inspect solver.log."
     }
-    // v0.2.0 exports BET and RAISE amounts as additional chips, not raise-to totals.
+    // BET and RAISE amounts are chips added, not raise-to totals.
     func label(_ action: String) -> String {
         let parts = action.split(separator: " ")
         guard parts.count == 2, let amount = Double(parts[1]), let player = node.decision?.player else { return action.capitalized }
         let allin = abs(amount - remaining[player]) < 0.001
-        // Written for Sui by us: exported raises include the call, then the
-        // chosen fraction of the pot after calling. Keep all-in independent of size.
+        // A raise is the call plus a fraction of the pot after calling.
         let toCall = max(0, committed[1-player] - committed[player])
         let isRaise = parts[0] == "RAISE"
         let ratio = (amount - (isRaise ? toCall : 0)) / (pot + (isRaise ? toCall : 0)) * 100
@@ -342,7 +338,7 @@ final class Postflop {
         else if action == "CHECK" || action == "FOLD" { payment = 0 }
         else if parts.count == 2, parts[0] == "BET" || parts[0] == "RAISE", let amount = Double(parts[1]) { payment = amount }
         else { throw Failure("Invalid solver action: \(action)") }
-        guard payment >= -0.001, payment <= remaining[player] + 0.001 else { throw Failure("Unsupported solver amount format (expected TexasSolver v0.2.0)") }
+        guard payment >= -0.001, payment <= remaining[player] + 0.001 else { throw Failure("Solver action exceeds the remaining stack: \(action)") }
         let street = board.count == 3 ? "Flop" : (board.count == 4 ? "Turn" : "River")
         actionHistory.append(HandHistoryAction(street: street, board: board, seat: seats[player], action: label(action), amountBB: payment > 0 ? payment : nil))
         decisionPath.append(action)
@@ -394,31 +390,19 @@ func solvePostflop(_ input: PostflopInput, home: URL, output: URL, timeout: Doub
     return try Postflop(input: input, output: output)
 }
 
-// Keep completed street exports while navigating. Never delete an imported solve.
+// The solved streets of the current line, by board size.
 final class StreetSolveHistory {
     struct Entry {
         let input: PostflopInput
         let output: URL
     }
     private(set) var entries = [Int: Entry]()
-    private var ownedOutputs = Set<URL>()
 
-    func discardDifferentFlop(_ input: PostflopInput) {
-        guard input.board.count == 3, let old = entries[3],
-              old.input.script() != input.script() else { return }
-        // Only temporary run folders created by this session are eligible for cleanup.
-        for output in ownedOutputs { try? FileManager.default.removeItem(at: output) }
-        reset()
-    }
-    func remember(_ input: PostflopInput, output: URL, owned: Bool, preservingLater: Bool = false) {
+    func remember(_ input: PostflopInput, output: URL, preservingLater: Bool = false) {
         if !preservingLater {
             for key in Array(entries.keys) where key > input.board.count { entries.removeValue(forKey: key) }
         }
         entries[input.board.count] = Entry(input: input, output: output)
-        if owned { ownedOutputs.insert(output) }
     }
-    func reset() {
-        entries.removeAll()
-        ownedOutputs.removeAll()
-    }
+    func reset() { entries.removeAll() }
 }

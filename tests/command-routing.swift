@@ -1,4 +1,5 @@
 import AppKit
+@testable import Sui
 
 @main struct CommandChecks {
     static func main() throws {
@@ -40,19 +41,16 @@ import AppKit
         let temp = fm.temporaryDirectory.appendingPathComponent("sui-command-check-" + UUID().uuidString)
         defer { try? fm.removeItem(at: temp) }
         let solver = URL(fileURLWithPath: CommandLine.arguments[1])
-        let desktop = Desktop(root: solver.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"), spots: [], initial: nil, remainder: "fold", raiseBB: nil,
+        let desktop = Desktop(root: solver.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"),
                               solveCache: SolveCache(directory: temp.appendingPathComponent("strategies")), studyStore: HandStudyStore(directory: temp.appendingPathComponent("hands")))
         desktop.window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 1180,height: 900), styleMask: [.titled], backing: .buffered, defer: false)
-        desktop.mode.addItems(withTitles: ["Preflop","Postflop"])
         desktop.configureSolverSettings()
         desktop.window.contentView!.addSubview(desktop.betSizePicker)
         assert(!desktop.commands.execute(.lowMemory))
-        desktop.tableSize.addItem(withTitle: "6 players"); desktop.tableSize.lastItem?.tag = 6
-        desktop.stakesPicker.addItems(withTitles: ["NL50","NL500","Unraked"])
         desktop.rangeStore = try PreflopRangeStore(directory: temp.appendingPathComponent("ranges"))
         desktop.preflop = try Preflop(root: solver.appendingPathComponent("preflop"), players: 6, stakes: "NL50")
         assert(desktop.commandEnabled(.solveLoad) && desktop.commandEnabled(.rangeEdit))
-        desktop.refreshRangePicker()
+        desktop.refreshHeader()
         assert(desktop.saveStudyButton.isHidden && !desktop.commandEnabled(.solveSave))
         assert(desktop.commandEnabled(.gameOptions) && desktop.rangeMenuCommands == [.rangeLoad, .rangeEdit])
         assert(!desktop.rangeButton.isHidden)
@@ -60,10 +58,10 @@ import AppKit
         desktop.commands.execute(.rangeEdit)
         assert(desktop.preflop!.isEditingRange)
         assert(desktop.rangeButton.isHidden && desktop.rangeMenuCommands.isEmpty)
-        assert(!desktop.resetButton.isHidden && !desktop.discardRangeButton.isHidden)
+        assert(!desktop.useOrCancelButton.isHidden && !desktop.discardRangeButton.isHidden)
         assert(!desktop.commandEnabled(.rangeSave) && desktop.commandEnabled(.rangeLoad))
         assert(desktop.commandEnabled(.solveLoad) && desktop.commandEnabled(.historyPreflop))
-        try desktop.preflop!.setMix([1,0,0,0], for: "AA")
+        try desktop.preflop!.setMix([1,0,0,0], for: ["AA"])
         assert(desktop.commandEnabled(.rangeSave))
         desktop.chooseDraftExit = { _ in .cancel }
         assert(desktop.commands.execute(.historyPreflop) && desktop.preflop!.isEditingRange)
@@ -88,12 +86,12 @@ import AppKit
         assert(!desktop.commandEnabled(.solveSave) && !desktop.commandEnabled(.chooseBoard))
         desktop.stopNowButton.isEnabled = false
         assert(!desktop.commandEnabled(.solverStop))
-        desktop.resettingSolve = true
+        desktop.cancellingSolve = true
         assert(!desktop.commandEnabled(.solverCancel))
-        desktop.busy = false; desktop.resettingSolve = false
+        desktop.busy = false; desktop.cancellingSolve = false
         desktop.mode.selectItem(at: 1); desktop.setup.isHidden = false
         assert(desktop.commandEnabled(.chooseBoard) && desktop.commandEnabled(.solverStart))
-        desktop.refreshRangePicker()
+        desktop.refreshHeader()
         assert(!desktop.saveStudyButton.isHidden && desktop.commandEnabled(.solveSave))
         assert(!desktop.commandEnabled(.chooseFlop) && !desktop.commandEnabled(.historyRiver))
         let low = desktop.lowMemoryButton

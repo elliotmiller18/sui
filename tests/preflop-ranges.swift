@@ -1,4 +1,5 @@
 import Foundation
+@testable import Sui
 
 @main struct EditableRangeChecks {
     static func main() throws {
@@ -59,19 +60,19 @@ import Foundation
         assert(transaction.rangeEditorOptions.count==3)
         assert(transaction.rangeEditorOptions.map { $0.label }.contains("Limp"))
         assert(!transaction.rangeEditorOptions.map { $0.label }.contains("Call"))
-        try transaction.setMix([0.25,0,0,0.75],for: "AA")
+        try transaction.setMix([0.25,0,0,0.75],for: ["AA"])
         do { try transaction.advance("Raise to 2.5bb"); fatalError("Advanced during editing") } catch {}
         transaction.discardRangeEdit()
         assert(!transaction.isEditingRange && transaction.activeProfile==nil)
         assert(try! transaction.currentChart()!.frequencies==stock.frequencies)
         let transactionStore=try PreflopRangeStore(directory: temp.appendingPathComponent("transactions"))
         try transaction.beginRangeEdit()
-        try transaction.setMix([0.25,0,0,0.75],for: "AA")
+        try transaction.setMix([0.25,0,0,0.75],for: ["AA"])
         let committed=try transactionStore.save(transaction.activeProfile!,name: "saved")
         try transaction.finishRangeEdit(committed)
         assert(!transaction.isEditingRange)
         try transaction.beginRangeEdit()
-        try transaction.setMix([1,0,0,0],for: "AA")
+        try transaction.setMix([1,0,0,0],for: ["AA"])
         transaction.discardRangeEdit()
         assert(try! transaction.editableMix(for: "AA")==[0.25,0,0,0.75])
         try transaction.beginRangeEdit(clone: true)
@@ -84,9 +85,9 @@ import Foundation
         assert(pre.activeProfile==nil) // Merely opening/cancelling the editor must not create a draft.
         try pre.newProfile()
         assert(try! pre.editableMix(for: "AA")==originalMix)
-        for hand in hands { try pre.setMix([1,0,0,0],for: hand) }
-        try pre.setMix([0.6,0,0,0.4],for: "72o")
-        try pre.setMix([0,0,0,1],for: "AA")
+        for hand in hands { try pre.setMix([1,0,0,0],for: [hand]) }
+        try pre.setMix([0.6,0,0,0.4],for: ["72o"])
+        try pre.setMix([0,0,0,1],for: ["AA"])
         assert(try! pre.defaultChart()!.frequencies==original.frequencies)
         let savedDraft=pre.activeProfile!
         try pre.newProfile()
@@ -98,9 +99,9 @@ import Foundation
         assert(store.matching(PreflopRangeScope(players: 6,position: "HJ",stakes: "NL500")).isEmpty)
         assert(store.matching(PreflopRangeScope(players: 5,position: "UTG",stakes: "NL50")).isEmpty)
         assert(store.matching(PreflopRangeScope(players: 6,position: "UTG",stakes: "NL50")).isEmpty)
-        do { try pre.setMix([0.5,0,0,0.6],for: "AA"); fatalError("Invalid total accepted") } catch {}
-        do { try pre.setMix([Double.nan,0,0,1],for: "AA"); fatalError("NaN accepted") } catch {}
-        do { try pre.setMix([0,1,0,0],for: "AA"); fatalError("Call accepted in unopened pot") } catch {}
+        do { try pre.setMix([0.5,0,0,0.6],for: ["AA"]); fatalError("Invalid total accepted") } catch {}
+        do { try pre.setMix([Double.nan,0,0,1],for: ["AA"]); fatalError("NaN accepted") } catch {}
+        do { try pre.setMix([0,1,0,0],for: ["AA"]); fatalError("Call accepted in unopened pot") } catch {}
         do { try store.save(PreflopRangeProfile(scope: saved.scope),name: "limper"); fatalError("Duplicate name overwrote another profile") } catch {}
         let reopened=try Preflop(root: root)
         try reopened.useProfile(try PreflopRangeStore(directory: temp).matching(saved.scope).first!)
@@ -113,8 +114,8 @@ import Foundation
         try pre.advance("Raise to 8.5bb")
         assert(pre.actor=="UTG")
         _ = try pre.currentChart()
-        try pre.setMix([0.5,0.5,0,0],for: "72o")
-        try pre.setMix([0,1,0,0],for: "AA")
+        try pre.setMix([0.5,0.5,0,0],for: ["72o"])
+        try pre.setMix([0,1,0,0],for: ["AA"])
         try pre.advance("Call")
         let handoff=try pre.handoff()
         assert(abs(handoff.oopRange["72o"]!-0.2)<1e-9)
@@ -124,24 +125,24 @@ import Foundation
         // Limping is a real CALL token at one BB, with a distinct editable category.
         let limp=try Preflop(root: solver.appendingPathComponent("preflop"),players: 6,stakes: "NL50")
         try limp.newProfile()
-        for hand in hands { try limp.setMix([1,0,0,0],for: hand) }
-        try limp.setMix([0,0,1,0],for: "AA")
+        for hand in hands { try limp.setMix([1,0,0,0],for: [hand]) }
+        try limp.setMix([0,0,1,0],for: ["AA"])
         try limp.advance("Limp")
         assert(limp.committed[0]==1 && limp.actor=="HJ")
         let headsUp=try Preflop(root: solver.appendingPathComponent("preflop"),players: 2,stakes: "NL50")
-        try headsUp.setMix([0,0,1,0],for: "AA")
+        try headsUp.setMix([0,0,1,0],for: ["AA"])
         try headsUp.advance("Limp")
         assert(headsUp.actor=="BB" && headsUp.editableActions==[false,true,false,true])
         assert(headsUp.rangeEditorOptions.map { $0.label }.contains("Check"))
         assert(headsUp.rangeEditorOptions.count==3)
-        try headsUp.setMix([0,1,0,0],for: "KK")
+        try headsUp.setMix([0,1,0,0],for: ["KK"])
         let blindChart=try headsUp.currentChart()!
         assert(blindChart.actions.contains("Check") && !blindChart.actions.contains("Fold"))
         try headsUp.advance("Check")
         assert(headsUp.finished && (try! headsUp.handoff()).pot==2)
         // Reverting to GTO does not mutate the source or erase other positions' drafts.
         let toggle=try Preflop(root: root)
-        try toggle.cycleHand("72o")
+        try toggle.cycleHands(["72o"], reference: "72o")
         assert(try! toggle.editableMix(for: "72o")==[0,0,1,0])
         try toggle.useProfile(nil)
         assert(try! toggle.currentChart()!.frequencies==original.frequencies)

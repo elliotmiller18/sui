@@ -1,4 +1,5 @@
 import Foundation
+@testable import Sui
 
 // Exercise the real Swift Process/pipe ownership used by the GUI, without UI.
 @main struct SolverParentHost {

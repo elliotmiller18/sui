@@ -1,4 +1,5 @@
 import AppKit
+@testable import Sui
 
 @main struct DraftExitChecks {
     static func main() throws {
@@ -9,20 +10,16 @@ import AppKit
         defer { try? fm.removeItem(at: temp) }
         let solver = URL(fileURLWithPath: CommandLine.arguments[1])
         let library = solver.appendingPathComponent("preflop")
-        let desktop = Desktop(root: solver.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"), spots: [], initial: nil, remainder: "fold", raiseBB: nil,
+        let desktop = Desktop(root: solver.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"),
                               solveCache: SolveCache(directory: temp.appendingPathComponent("strategies")), studyStore: HandStudyStore(directory: temp.appendingPathComponent("hands")))
         desktop.window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 1180,height: 900), styleMask: [.titled], backing: .buffered, defer: false)
-        desktop.mode.addItems(withTitles: ["Preflop","Postflop"])
-        for count in 2...9 { desktop.tableSize.addItem(withTitle: "\(count)"); desktop.tableSize.lastItem?.tag = count }
-        desktop.tableSize.selectItem(withTag: 6)
-        desktop.stakesPicker.addItems(withTitles: ["NL50","NL500","Unraked"])
         let store = try PreflopRangeStore(directory: temp.appendingPathComponent("ranges"))
         desktop.chooseRangeEdit = { _ in true }
         desktop.rangeStore = store
         desktop.preflop = try Preflop(root: library, players: 6, stakes: "NL50")
         func beginDirty() throws {
             try desktop.preflop!.beginRangeEdit()
-            try desktop.preflop!.setMix([1,0,0,0], for: "AA")
+            try desktop.preflop!.setMix([1,0,0,0], for: ["AA"])
             assert(desktop.preflop!.hasUnsavedRangeChanges)
         }
         func nameEditor(file: StaticString = #file, line: UInt = #line) -> RangeNameEditor {
@@ -44,7 +41,7 @@ import AppKit
         let reuseStore = try PreflopRangeStore(directory: temp.appendingPathComponent("reuse"))
         let source = try Preflop(root: library, players: 9, stakes: "Unraked")
         try source.beginRangeEdit()
-        try source.setMix([0,0,1,0], for: "K8o")
+        try source.setMix([0,0,1,0], for: ["K8o"])
         let loose = try reuseStore.save(source.activeProfile!, name: "loose utg limper")
         let savedLibrary = reuseStore.ranges
         let hj = try Preflop(root: library, players: 9, stakes: "Unraked")
@@ -69,7 +66,7 @@ import AppKit
         assert(try! PreflopRangeStore(directory: temp.appendingPathComponent("reuse")).ranges == savedLibrary)
         // Applying edits keeps the range in play and makes it available for a later save.
         try hj.beginRangeEdit()
-        try hj.setMix([1,0,0,0], for: "K8o")
+        try hj.setMix([1,0,0,0], for: ["K8o"])
         desktop.commands.execute(.rangeUse)
         assert(!hj.isEditingRange && hj.unsavedRangeSeats == ["HJ"])
         assert((try! hj.editableMix(for: "K8o")) == [1,0,0,0])
@@ -78,7 +75,7 @@ import AppKit
         // Resolve overwrite versus copy only when explicitly saving, and preserve
         // the loaded draft if that choice or the later name dialog is cancelled.
         try hj.beginRangeEdit()
-        try hj.setMix([1,0,0,0], for: "K8o")
+        try hj.setMix([1,0,0,0], for: ["K8o"])
         let beforeSaveChoice = hj.rangeProfiles
         desktop.chooseRangeEdit = { _ in nil }
         var saveChoiceResult: Bool?
@@ -121,14 +118,14 @@ import AppKit
         assert(store.ranges[0].decisions[desktop.preflop!.decisionKey]!["AA"]! == [1,0,0,0])
 
         try desktop.preflop!.beginRangeEdit()
-        try desktop.preflop!.setMix([0,0,0,1], for: "AA")
+        try desktop.preflop!.setMix([0,0,0,1], for: ["AA"])
         completions = []; desktop.resolveRangeEdits { completions.append($0) }
         nameEditor().dismiss()
         assert(completions == [false] && desktop.preflop!.isEditingRange && desktop.preflop!.hasUnsavedRangeChanges)
         desktop.discardRangeChanges()
 
         // Filesystem failures leave the draft, name editor and pending action intact.
-        try desktop.preflop!.beginRangeEdit(); try desktop.preflop!.setMix([1,0,0,0], for: "KK")
+        try desktop.preflop!.beginRangeEdit(); try desktop.preflop!.setMix([1,0,0,0], for: ["KK"])
         let blocker = temp.appendingPathComponent("not-a-directory")
         try Data().write(to: blocker)
         desktop.rangeStore = try PreflopRangeStore(directory: blocker)
@@ -140,7 +137,7 @@ import AppKit
         desktop.rangeStore = store; desktop.discardRangeChanges()
 
         // Rewind, rake, mode and table cancellation preserve the current hand/configuration.
-        try desktop.preflop!.beginRangeEdit(); try desktop.preflop!.setMix([1,0,0,0], for: "KK")
+        try desktop.preflop!.beginRangeEdit(); try desktop.preflop!.setMix([1,0,0,0], for: ["KK"])
         desktop.chooseDraftExit = { _ in .cancel }
         desktop.commands.execute(.historyPreflop)
         assert(desktop.preflop!.isEditingRange)

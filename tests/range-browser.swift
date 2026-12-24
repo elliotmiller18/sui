@@ -1,4 +1,5 @@
 import AppKit
+@testable import Sui
 
 @main struct RangeBrowserChecks {
     static func main() throws {
@@ -9,7 +10,7 @@ import AppKit
         defer { try? FileManager.default.removeItem(at: temp) }
         let store=try PreflopRangeStore(directory: temp.appendingPathComponent("ranges"))
         let source=try Preflop(root: library,players: 9,stakes: "Unraked")
-        try source.beginRangeEdit(); try source.setMix([0,0,1,0],for: "93o")
+        try source.beginRangeEdit(); try source.setMix([0,0,1,0],for: ["93o"])
         let saved=try store.save(source.activeProfile!,name: "limper")
         let created=saved.createdAt
         let renamed=try store.save(saved,name: "loose limper")
@@ -29,16 +30,15 @@ import AppKit
         object.removeValue(forKey: "createdAt")
         let legacy=try JSONDecoder().decode(PreflopRangeProfile.self,from: JSONSerialization.data(withJSONObject: object))
         assert(legacy.createdAt == nil)
-        let desktop=Desktop(root: base.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"),spots: [],initial: nil,remainder: "fold",raiseBB: nil,
+        let desktop=Desktop(root: base.appendingPathComponent("ranges/qb_ranges/100bb 2.5x 500rake"),
                             solveCache: SolveCache(directory: temp.appendingPathComponent("cache")),studyStore: HandStudyStore(directory: temp.appendingPathComponent("studies")))
         desktop.window=NSWindow(contentRect: NSRect(x: 0,y: 0,width: 1180,height: 900),styleMask: [.titled],backing: .buffered,defer: false)
-        desktop.mode.addItems(withTitles: ["Preflop","Postflop"])
-        desktop.tableSize.addItem(withTitle: "9-max"); desktop.tableSize.lastItem?.tag=9
-        desktop.stakesPicker.addItems(withTitles: ["NL50","NL500","Unraked"]); desktop.stakesPicker.selectItem(at: 2)
+        desktop.tableSize.selectItem(withTag: 9)
+        desktop.stakes = "Unraked"
         desktop.rangeStore=store
         let destination=try Preflop(root: library,players: 9,stakes: "Unraked")
         // Use a real opening raise so the imported limp must become a call.
-        try destination.beginRangeEdit(); try destination.setMix([0,0,0,1],for: "AA")
+        try destination.beginRangeEdit(); try destination.setMix([0,0,0,1],for: ["AA"])
         let opener=try store.save(destination.activeProfile!,name: "opener")
         try destination.finishRangeEdit(opener); try destination.advance("Raise to 2.5bb")
         assert(destination.actor == "UTG+1")
@@ -86,7 +86,7 @@ import AppKit
 
         for _ in 0..<2 { try eightMax.advance("Fold") }
         let limped = try Preflop(root: library, players: 8, stakes: "Unraked")
-        try limped.setMix([0,0,1,0], for: "AA")
+        try limped.setMix([0,0,1,0], for: ["AA"])
         try limped.advance("Limp")
         for _ in 0..<4 { try limped.advance("Fold") }
         assert(limped.actor == "BTN" && eightMax.actor == "BTN")
@@ -103,7 +103,7 @@ import AppKit
         assert(reloaded.decisionTags(for: limpKey)?.previousAction == .call(toBB: 1))
         assert(reloaded.decisionTags(for: openingKey) == nil)
 
-        try limped.setMix([0,0,0,1], for: "KK")
+        try limped.setMix([0,0,0,1], for: ["KK"])
         try limped.advance("Raise to 2.5bb")
         assert(limped.actor == "UTG" && limped.actionHistory.last?.action == "Fold")
         let facingRaise = PreflopRangeDecisionTags(decisionKey: limped.decisionKey, actingSeat: "UTG")
@@ -167,18 +167,18 @@ import AppKit
         // Editing is explicit; only real changes expose save. Metadata and tiny
         // roundoff changes cannot manufacture an unsaved strategy.
         try destination.beginRangeEdit()
-        desktop.refreshRangePicker(); assert(desktop.saveRangeButton.isHidden && !desktop.rangeMenuCommands.contains(.rangeLoad))
-        try destination.setMix([0.1,0.9,0,0],for: "93o")
-        desktop.refreshRangePicker(); assert(!desktop.saveRangeButton.isHidden && desktop.commandEnabled(.rangeSave))
-        try destination.setMix([0,1,0,0],for: "93o")
+        desktop.refreshHeader(); assert(desktop.saveRangeButton.isHidden && !desktop.rangeMenuCommands.contains(.rangeLoad))
+        try destination.setMix([0.1,0.9,0,0],for: ["93o"])
+        desktop.refreshHeader(); assert(!desktop.saveRangeButton.isHidden && desktop.commandEnabled(.rangeSave))
+        try destination.setMix([0,1,0,0],for: ["93o"])
         destination.rangeProfiles["UTG+1"]!.name="Different display name"
-        desktop.refreshRangePicker(); assert(desktop.saveRangeButton.isHidden && !destination.hasUnsavedRangeChanges)
+        desktop.refreshHeader(); assert(desktop.saveRangeButton.isHidden && !destination.hasUnsavedRangeChanges)
         desktop.chooseDraftExit = { _ in fatalError("Unmodified imported strategy prompted") }
         desktop.commands.execute(.rangeUse)
         assert(!destination.isEditingRange)
         // Use range keeps the edits and offers Save from the header after advancing.
         try destination.beginRangeEdit()
-        try destination.setMix([0.2,0.8,0,0], for: "93o")
+        try destination.setMix([0.2,0.8,0,0], for: ["93o"])
         assert(desktop.commands.execute(.rangeUse))
         assert(destination.unsavedRangeSeats == ["UTG+1"])
         assert(!desktop.rangeButton.isHidden && desktop.saveRangeButton.isHidden && desktop.rangeMenuCommands.contains(.rangeSave))

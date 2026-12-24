@@ -2,8 +2,7 @@ import Foundation
 import CryptoKit
 import Darwin
 
-// A study package is immutable except for its manifest and explicitly attached
-// artifacts. Solver output is retained verbatim, including unknown future fields.
+// Saved packages never change. Solver output is kept verbatim, including fields Sui does not read.
 struct SolveArtifact: Codable, Equatable {
     let kind: String
     let version: Int
@@ -137,21 +136,20 @@ final class SolveCache {
         }
         return result.reversed()
     }
-    func matching(_ identity: SolveIdentity, requiring: Set<String> = ["strategy"]) throws -> SavedSolve? {
+    func matching(_ identity: SolveIdentity) throws -> SavedSolve? {
         lock.lock(); defer { lock.unlock() }
-        let candidates=try entries().filter { $0.manifest.identity==identity && $0.manifest.quality.reusable && requiring.isSubset(of: Set($0.manifest.artifacts.map { $0.kind })) }
+        let candidates=try entries().filter { $0.manifest.identity==identity && $0.manifest.quality.reusable }
             .sorted { a,b in
                 let x=a.manifest.quality.exploitability ?? Double.infinity, y=b.manifest.quality.exploitability ?? Double.infinity
                 return x==y ? a.manifest.created>b.manifest.created : x<y
             }
         // A corrupt/missing entry is a miss; never overwrite or delete a study to recover.
-        for entry in candidates { if (try? validate(entry,requiring: requiring)) != nil { return entry } }
-        return nil
+        return candidates.first { (try? validate($0)) != nil }
     }
-    func validate(_ entry: SavedSolve, requiring: Set<String> = ["strategy"]) throws {
-        let required = requiring.union(["strategy", "setup"])
+    func validate(_ entry: SavedSolve) throws {
+        let required: Set<String> = ["strategy", "setup"]
         let artifacts = entry.manifest.artifacts.filter { required.contains($0.kind) }
-        guard required.isSubset(of: Set(artifacts.map(\.kind))) else { throw Failure("Saved solve lacks the requested data") }
+        guard required.isSubset(of: Set(artifacts.map(\.kind))) else { throw Failure("Saved solve is incomplete") }
         for artifact in artifacts {
             guard artifact.version==1, Self.safeFilename(artifact.file) else { throw Failure("Unsupported saved artifact") }
             let file=entry.directory.appendingPathComponent(artifact.file)
@@ -175,7 +173,6 @@ final class SolveCache {
         let stage=directory.appendingPathComponent(".pending-"+id.uuidString), destination=directory.appendingPathComponent(id.uuidString)
         try fm.createDirectory(at: stage,withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: stage) }
-        // No resource links, memory maps, checkpoints, previews or partial outputs.
         for name in ["result.json","input.txt","solver.log","preflop.json"] {
             let source=output.appendingPathComponent(name)
             if fm.fileExists(atPath: source.path) {
@@ -203,39 +200,10 @@ final class SolveCache {
         let identity=try Self.identity(input: input,engine: "imported-unknown",options: "imported")
         return try save(input: input,output: output,identity: identity,imported: true)
     }
-    // Future action EVs are an additional, versioned artifact on the same strategy.
-    // Metadata must specify BB units, reference (stack/net/sunk costs), and perspective.
-    @discardableResult func attachArtifact(to id: UUID, kind: String, version: Int, source: URL, metadata: [String:String]) throws -> SavedSolve {
-        lock.lock(); defer { lock.unlock() }
-        guard kind != "strategy",kind != "setup",!kind.isEmpty,version==1 else { throw Failure("Unsupported artifact") }
-        // Independent app processes may enrich different capabilities concurrently.
-        let lockPath=directory.appendingPathComponent(id.uuidString).appendingPathComponent(".manifest-lock").path
-        let descriptor=open(lockPath,O_CREAT|O_RDWR|O_CLOEXEC,0o600)
-        guard descriptor>=0 else { throw Failure("Unknown or unwritable saved solve") }
-        defer { _ = flock(descriptor,LOCK_UN); close(descriptor) }
-        guard flock(descriptor,LOCK_EX)==0 else { throw Failure("Could not lock saved solve") }
-        guard let entry=try entries().first(where: { $0.id==id }) else { throw Failure("Unknown saved solve") }
-        let sourceInfo=try source.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey])
-        guard sourceInfo.isRegularFile==true,sourceInfo.isSymbolicLink != true else { throw Failure("Artifact must be a regular file") }
-        _ = try JSONSerialization.jsonObject(with: Data(contentsOf: source))
-        if kind=="action-ev" {
-            guard metadata["units"]=="BB",metadata["reference"]?.isEmpty==false,metadata["perspective"]?.isEmpty==false else { throw Failure("Action EV data requires BB units, a reference and a player perspective") }
-        }
-        let name="artifact-"+UUID().uuidString+".json", file=entry.directory.appendingPathComponent(name)
-        try FileManager.default.copyItem(at: source,to: file)
-        do {
-            var manifest=entry.manifest
-            manifest.artifacts.removeAll { $0.kind==kind }
-            manifest.artifacts.append(try artifact(kind: kind,file: file,metadata: metadata))
-            try Self.encode(manifest).write(to: entry.directory.appendingPathComponent("manifest.json"),options: .atomic)
-            return SavedSolve(directory: entry.directory,manifest: manifest)
-        } catch { try? FileManager.default.removeItem(at: file); throw error }
-    }
 }
 
-// One user-facing study references immutable cached strategies across the hand.
-// Request-specific input stays here because identical strategies can be reused
-// with different seat names, preflop histories and player presets.
+// A saved hand points at strategies in the library. The street input stays here because
+// one strategy can serve hands with different seats, histories and player presets.
 struct StudyStreet: Codable {
     var id = UUID()
     var parentID: UUID?
