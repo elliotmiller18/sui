@@ -196,6 +196,8 @@ struct Chart: Codable {
     var comboFrequencies: [String: [Double]]? = nil
     var comboReach: [String: Double]? = nil
     var board: [String]? = nil
+    // The postflop grid uses absolute reach as a share of board-legal combos.
+    var rangeCoverage: [String: Double]? = nil
     func combinations(for hand: String) -> [ComboBreakdown] {
         suitCombinations(hand).map { cards in
             let key = cards.sorted().joined()

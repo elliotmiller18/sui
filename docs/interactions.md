@@ -11,7 +11,7 @@ Commands, input, drafts and open decisions. [Product](product.md) defines the fe
 | Game popover | Rake preset, table size, Preflop / Postflop |
 | Hand status | Board, a square badge for the acting seat, and the pot in BB |
 | History | Preflop, solved streets and scrolling action tiles with seat badges. Always visible |
-| Grid | Current strategy. Preflop mixes run raise or all-in, then call, limp or check, then fold |
+| Grid | Current strategy. Preflop mixes run raise or all-in, then call, limp or check, then fold. A postflop cell uses only the reached share of board-legal combos for its action colors |
 | Inspector | Actions, range mix, selected-hand mix and suit details |
 
 ## Commands
@@ -23,7 +23,7 @@ every workspace command except the Undo and Redo it owns.
 | --- | --- | --- | --- | --- |
 | `edit.undo` | Edit → Undo | ⌘Z | Active range editor has an edit to undo, or focused editable text has native undo | F02, F03 |
 | `edit.redo` | Edit → Redo | ⇧⌘Z | Active range editor has an edit to redo, or focused editable text has native redo | F02, F03 |
-| `solve.save` | File → Save solve | Upper-right Save solve | Idle in postflop | F06 |
+| `solve.save` | File → Save solve | Upper-right Save solve | Idle in postflop. Prefills the custom name or an automatic name for the saved line | F06 |
 | `game.options` | File → Game | Header Game | Idle outside modal UI and pending range exits | F01 |
 | `solve.load` | File → Load solve | Upper-right Load solve | Idle, no modal UI. Resolve range edits before browsing and changed solves before opening a replacement strategy | F06 |
 | `range.edit` | Range → Edit range | Header Range → Edit range | Idle, range store available, editable preflop or postflop setup/hand | F02, F03 |

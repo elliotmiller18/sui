@@ -202,18 +202,38 @@ final class SolveCache {
     }
 }
 
+extension PostflopInput {
+    func defaultSolveName(preflopActions fallback: [HandHistoryAction] = []) -> String {
+        func seatName(_ seat: String, fallback: String) -> String {
+            let name = seat.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !name.isEmpty && name.utf8.allSatisfy { (32...126).contains($0) } ? name : fallback
+        }
+        let oop = seatName(oopSeat, fallback: "OOP"), ip = seatName(ipSeat, fallback: "IP")
+        var fields = ["\(oop) vs \(ip)"]
+        let recorded = actionHistory.filter { $0.street == "Preflop" }
+        let preflop = recorded.isEmpty ? fallback.filter { $0.street == "Preflop" } : recorded
+        let raises = preflop.lazy.filter { ["Raise", "Bet", "All-in"].contains($0.kind) }.count
+        if raises > 0 { fields.append("\(raises + 1)-bet") }
+        else if preflop.contains(where: { ["Limp", "Call"].contains($0.kind) }) { fields.append("limped pot") }
+        let boardName = ([board.prefix(3).joined()] + Array(board.dropFirst(3))).joined(separator: " ")
+        if !boardName.isEmpty { fields.append(boardName) }
+        return fields.joined(separator: ", ")
+    }
+}
+
 // A saved hand points at strategies in the library. The street input stays here because
 // one strategy can serve hands with different seats, histories and player presets.
 struct StudyStreet: Codable {
     var id = UUID()
     var parentID: UUID?
     let solveID: UUID
-    let input: PostflopInput
+    var input: PostflopInput
 }
 struct HandStudy: Codable {
     var version = 1
     var id = UUID()
     var name: String
+    var automaticName: Bool?
     var updated = Date()
     var players: Int
     var stakes: String
@@ -226,6 +246,24 @@ struct HandStudy: Codable {
     var currentSolveID: UUID?
     var currentStreetID: UUID?
     var lineTipID: UUID?
+    var usesAutomaticName: Bool {
+        if let automaticName { return automaticName }
+        // Older automatic names were just the flop, or the first imported board.
+        guard let board = streets.first?.input.board else { return false }
+        return [Array(board.prefix(3)), board].contains { $0.map(cardDisplay).joined(separator: " ") == name }
+    }
+    func suggestedName(fallback: PostflopInput? = nil) -> String {
+        guard usesAutomaticName else { return name }
+        let tip = lineTipID ?? currentStreetID
+        let input = streets.first { $0.id == tip }?.input ?? fallback ?? streets.last?.input
+        return input?.defaultSolveName(preflopActions: preflopActions) ?? name
+    }
+    mutating func refreshAutomaticName(fallback: PostflopInput? = nil) {
+        guard usesAutomaticName else { return }
+        name = suggestedName(fallback: fallback)
+        automaticName = true
+    }
+
     func activeLine() throws -> [StudyStreet] {
         guard let current = lineTipID ?? currentStreetID else { return streets }
         var line = [StudyStreet](), seen = Set<UUID>(), cursor: UUID? = current

@@ -92,6 +92,9 @@ Behavior marked **Proposed** is not implemented.
 
 - The first solved street creates a hand record, and later streets and actions update
   it. Save solve names or renames that record. There is no Save As.
+- Automatic names include both seats, the preflop pot type when known, and every
+  dealt card on the saved line. Cards use plain-text ranks and suits. Automatic
+  names follow the saved line as it grows, and custom names can contain Unicode.
 - A postflop rewind is saved by Save solve, by Save on exit or by the next action.
   Exploring preflop does not move the saved position.
 - Load solve filters by table size, then Preflop or Postflop. Range presets are only
@@ -103,6 +106,10 @@ Behavior marked **Proposed** is not implemented.
 
 - Preflop uses hand-class frequencies. Postflop uses exact combos, with class averages
   weighted by reach.
+- A postflop grid cell colors the share of its board-legal combos that reach the
+  decision. Its gray portion shows the remaining share. Action frequencies describe
+  the strategy within the colored portion. The original reach scale carries forward
+  when a new street normalizes its solver ranges.
 - Blocked, unreachable and missing combos look different from Fold.
 
 ### F08 — Lock decisions

@@ -57,7 +57,8 @@ final class SolveLibraryView: RangeOverlay {
         for study in studies where study.players == players && (study.streets.isEmpty == (phase.selectedSegment == 0)) {
             let seats = study.handoff.map { "\($0.oopSeat) vs \($0.ipSeat)" } ?? ""
             let locked = (try? study.activeLine().contains { $0.input.isLocked }) == true
-            add(study.name, detail: locked ? seats + " · Node locked" : seats) { try self.onStudy(study) }
+            let details = [study.usesAutomaticName ? "" : seats, locked ? "Node locked" : ""].filter { !$0.isEmpty }
+            add(study.suggestedName(), detail: details.joined(separator: " · ")) { try self.onStudy(study) }
         }
         if phase.selectedSegment == 1 {
             let referenced = Set(studies.flatMap { $0.streets.map { $0.solveID } })
@@ -67,7 +68,7 @@ final class SolveLibraryView: RangeOverlay {
                 let count = max(2, seats.count)
                 guard count == players else { continue }
                 let input = entry.manifest.input
-                add(input.board.map(cardDisplay).joined(separator: " "), detail: "\(input.oopSeat) vs \(input.ipSeat)" + (input.isLocked ? " · Node locked" : "")) { try self.onOpen(entry) }
+                add(input.defaultSolveName(), detail: input.isLocked ? "Node locked" : "") { try self.onOpen(entry) }
             }
         }
         if commands.isEmpty { rows.addArrangedSubview(NSTextField(labelWithString: "No saved solves")) }

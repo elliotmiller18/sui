@@ -31,6 +31,7 @@ import AppKit
             tree(player: 0, actions: ["RAISE 6.000000"], combo: "KsKh", children: ["RAISE 6.000000":
                 tree(player: 1, actions: ["CALL"], combo: "AsAh", children: ["CALL":["node_type":"chance_node"]])])])
         var tip: UUID?
+        let expectedNames = ["BB vs UTG, 2-bet, Qs4h2c", "BB vs UTG, 2-bet, Qs4h2c 8s", "BB vs UTG, 2-bet, Qs4h2c 8s 3d"]
         for card in ["", "8s", "3d"] {
             if !card.isEmpty { input = try desktop.postflop!.nextStreetInput(card) }
             let output = temp.appendingPathComponent(UUID().uuidString)
@@ -40,6 +41,7 @@ import AppKit
             let saved = try cache.save(input: input, output: output, identity: identity)
             desktop.postflop = try Postflop(input: input, output: saved.directory)
             try desktop.recordStreet(input: input, output: saved.directory, handoff: handoff, parentID: tip)
+            assert(desktop.activeStudy?.name == expectedNames[input.board.count - 3])
             tip = desktop.activeStudy!.currentStreetID
             if input.board.count < 5 {
                 try desktop.postflop!.advance("BET 2.000000")
@@ -51,6 +53,17 @@ import AppKit
         let saved = try store.entries()
         assert(saved.count == 1 && saved[0].streets.count == 3)
         assert(try! saved[0].activeLine().map { $0.input.board.count } == [3,4,5])
+        var legacy = saved[0]
+        legacy.name = "Q♠ 4♥ 2♣"
+        legacy.automaticName = nil
+        assert(legacy.suggestedName() == expectedNames[2])
+        var threeBet = input
+        threeBet.actionHistory.append(HandHistoryAction(street: "Preflop", board: [], seat: "BB", action: "Raise to 8bb", amountBB: 8))
+        assert(threeBet.defaultSolveName() == "BB vs UTG, 3-bet, Qs4h2c 8s 3d")
+        threeBet.actionHistory = [HandHistoryAction(street: "Preflop", board: [], seat: "UTG", action: "Limp", amountBB: 1)]
+        assert(threeBet.defaultSolveName() == "BB vs UTG, limped pot, Qs4h2c 8s 3d")
+        threeBet.actionHistory = []
+        assert(threeBet.defaultSolveName() == "BB vs UTG, Qs4h2c 8s 3d")
         try desktop.openStudy(saved[0])
         assert(desktop.postflop!.board.count == 5 && desktop.preflop!.finished)
         assert(desktop.seatTile.seat == "BB" && !desktop.seatTile.isHidden)
@@ -87,6 +100,10 @@ import AppKit
         try desktop.openStudy(rewound)
         assert(desktop.postflop!.board.count == 3 && desktop.postflop!.pot == 8)
         assert(desktop.streetSolves.entries[5] != nil)
+        desktop.saveStudy()
+        let editor = desktop.window.contentView!.subviews.compactMap { $0 as? RangeNameEditor }.last!
+        assert(editor.name.stringValue == expectedNames[2])
+        editor.dismiss()
         desktop.rewindAction(1)
         assert(desktop.preflop!.actor == "HJ" && desktop.preflop!.pot == 4 && desktop.postflop == nil)
         assert(desktop.seatTile.seat == "HJ" && desktop.potAmount.stringValue == "4 BB")

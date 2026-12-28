@@ -78,6 +78,9 @@ struct PostflopInput: Codable {
     static let targetExploitability = 2
     static let iterationLimit = 200
     var actionHistory = [HandHistoryAction]()
+    // Next-street solver ranges are normalized per seat. Restore their absolute
+    // weight for display, in IP/OOP order, without changing solver inputs.
+    var rangeReachScales: [Double]?
     var betSizes = defaultPostflopBetSizes
     var raiseLimit = 2
     var storageBudgetGiB = defaultSolverStorageBudgetGiB
@@ -95,6 +98,21 @@ struct PostflopInput: Codable {
     let oop: [String: Double]
     let ipSeat: String
     let oopSeat: String
+    func rangeReachScale(for player: Int) -> Double {
+        guard let scales = rangeReachScales, scales.indices.contains(player),
+              scales[player].isFinite, scales[player] >= 0 else { return 1 }
+        return scales[player]
+    }
+    func recoveredReachScales(parent: PostflopInput, output: URL) -> [Double]? {
+        guard board.count == parent.board.count + 1, board.dropLast().elementsEqual(parent.board),
+              ipSeat == parent.ipSeat, oopSeat == parent.oopSeat, let card = board.last else { return nil }
+        // Old saves retained the normalized ranges but omitted their scale.
+        guard let previous = try? Postflop(input: parent, output: output),
+              (try? previous.replay(actionHistory)) != nil,
+              let continued = try? previous.nextStreetInput(card),
+              continued.ip == ip, continued.oop == oop else { return nil }
+        return continued.rangeReachScales
+    }
     init(board: String, pot: String, stack: String, ip: String, oop: String, ipSeat: String = "IP", oopSeat: String = "OOP") throws {
         self.ipSeat = ipSeat; self.oopSeat = oopSeat
         self.board = try cards(board)
@@ -317,7 +335,13 @@ final class Postflop {
             if let total = totals[hand], total > 0 { vectors[hand] = vectors[hand]!.map { $0 / total } }
             else { vectors[hand] = Array(repeating: 0, count: count) }
         }
-        return Chart(source: "TexasSolver · \(actor) to act", spot: Spot(id: board.joined(separator: " "), position: actor, actions: []), note: "Reach-weighted suit average. Gray hands are outside the current range.\n\(convergence)", actions: actions.map(label), frequencies: vectors, comboWeights: totals, comboFrequencies: comboVectors, comboReach: reach[player], board: board)
+        let blockedCards = Set(board), scale = input.rangeReachScale(for: player)
+        var coverage = [String: Double]()
+        for (hand, total) in totals {
+            let available = suitCombinations(hand).lazy.filter { blockedCards.isDisjoint(with: $0) }.count
+            if available > 0 { coverage[hand] = min(1, total * scale / Double(available)) }
+        }
+        return Chart(source: "TexasSolver · \(actor) to act", spot: Spot(id: board.joined(separator: " "), position: actor, actions: []), note: "Action frequencies are weighted by reach. Gray shows the unused share of board-legal combinations.\n\(convergence)", actions: actions.map(label), frequencies: vectors, comboWeights: totals, comboFrequencies: comboVectors, comboReach: reach[player], board: board, rangeCoverage: coverage)
     }
     func advance(_ action: String) throws {
         guard ending == nil, let (player, strategy) = node.decision,
@@ -366,14 +390,15 @@ final class Postflop {
         guard needsCard, holdemDeck.contains(card), !board.contains(card) else { throw Failure("Card unavailable for these ranges") }
         let ranges = ranges(afterDealing: card)
         guard hasCompatibleHands(ranges[0], ranges[1]) else { throw Failure("Card unavailable for these ranges") }
-        let normalized = ranges.map { range in
-            // A compatible deal guarantees positive reach in each range.
-            let maximum = range.values.max()!
-            return range.mapValues { $0 / maximum }
-        }
+        // A compatible deal guarantees positive reach in each range.
+        let maxima = ranges.map { $0.values.max()! }
+        let normalized = zip(ranges, maxima).map { range, maximum in range.mapValues { $0 / maximum } }
         var input = PostflopInput(board: board + [card], pot: pot, stack: remaining.min()!,
                                  ip: normalized[0], oop: normalized[1], seats: seats)
         input.actionHistory = actionHistory
+        input.rangeReachScales = maxima.enumerated().map { player, maximum in
+            self.input.rangeReachScale(for: player) * maximum
+        }
         input.betSizes = betSizes
         input.raiseLimit = raiseLimit
         input.storageBudgetGiB = storageBudgetGiB

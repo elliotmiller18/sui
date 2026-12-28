@@ -69,7 +69,9 @@ try another preflop line.
 
 ## Save and reopen
 
-- **Save solve** names the hand. Saving again updates the same one.
+- **Save solve** suggests a name such as `BB vs BTN, 3-bet, 4cKd7h 2s 9d` when the
+  preflop pot type is known. Keep it or enter your own name. Saving again updates
+  the same hand.
 - **Load solve** lists hands by table size, then **Preflop** or **Postflop**.
 - **Import solve…** copies a finished run folder with `setup.json` and `result.json`.
 
@@ -78,6 +80,9 @@ saved separately, and unsolved standalone setups are not saved.
 [Saved data](solve-cache.md) covers files and reuse.
 
 ## Look at suits
+
+In the postflop grid, gray shows the share of a hand that did not reach the
+decision. The action colors show how the reached part plays.
 
 Select a hand and click **♠** for its suit combinations. Hover one for its
 frequencies. Gray combinations are blocked or unreachable, not folds.

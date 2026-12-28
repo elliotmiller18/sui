@@ -50,9 +50,10 @@ import AppKit
             }
             return snapshot
         }
-        func save(_ name: String) throws {
+        func save(_ name: String, suggestion: String) throws {
             desktop.saveStudy()
             let editor = desktop.window.contentView!.subviews.compactMap { $0 as? RangeNameEditor }.last!
+            assert(editor.name.stringValue == suggestion)
             editor.name.stringValue = name
             editor.saveShortcut?()
             assert(editor.superview == nil, editor.message.stringValue)
@@ -64,6 +65,7 @@ import AppKit
         var packageBytes = 0
         for street in 3...5 {
             let post = try solve(input, next: street != 3)
+            if street == 3 { try save("OOP vs IP, Qs8d7h", suggestion: "OOP vs IP, Qs8d7h") }
             let entries = try cache.entries()
             assert(entries.count == street - 2 && post.input.lowMemory == true)
             let entry = entries.first { $0.manifest.input.board == post.board }!
@@ -98,8 +100,8 @@ import AppKit
             if street < 5 { input = try post.nextStreetInput(street == 3 ? "2c" : "3s") }
         }
         let before = try packageFiles()
-        try save("Storage test")
-        try save("Storage test renamed")
+        try save("Storage test ♠", suggestion: "OOP vs IP, Qs8d7h 2c 3s")
+        try save("Storage test renamed", suggestion: "Storage test ♠")
         let hand = try store.entries()[0]
         assert(try! hand.activeLine().map { $0.input.board.count } == [3,4,5])
         let record = store.directory.appendingPathComponent(hand.id.uuidString + ".json")

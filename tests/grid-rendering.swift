@@ -24,8 +24,23 @@ import AppKit
                 grid.draw(grid.bounds)
             }
         }
+        grid.frame = NSRect(x: 0, y: 0, width: 520, height: 520)
+        grid.isPreview = false
+        grid.chart = Chart(source: "test", spot: chart.spot, note: "", actions: chart.actions,
+                           frequencies: ["AKo": [0.4, 0.6]], rangeCoverage: ["AKo": 0.5])
+        grid.draw(grid.bounds)
+        func checkPixel(_ x: Int, _ expected: NSColor) {
+            let ink = expected.usingColorSpace(.deviceRGB)!
+            let pixel = image.colorAt(x: x, y: image.pixelsHigh - 1 - 45)!.usingColorSpace(.deviceRGB)!
+            assert(abs(ink.redComponent - pixel.redComponent) < 0.02 &&
+                   abs(ink.greenComponent - pixel.greenComponent) < 0.02 &&
+                   abs(ink.blueComponent - pixel.blueComponent) < 0.02)
+        }
+        checkPixel(4, color("Raise"))
+        checkPixel(12, color("Fold"))
+        checkPixel(30, SuiStyle.elevated)
         grid.chart=Chart(source: "test",spot: chart.spot,note: "",actions: [],frequencies: [:])
         grid.draw(grid.bounds)
-        print("Grid drawing passed: collapsed layouts, bounded cached fonts, 300 redraws/resizes, range outlines and missing preview cells.")
+        print("Grid drawing passed: layouts, redraws, outlines, preview cells and partial postflop reach.")
     }
 }

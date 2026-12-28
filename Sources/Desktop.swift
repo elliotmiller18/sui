@@ -333,6 +333,7 @@ final class Grid: NSView {
     var chart: Chart? { didSet {
         needsDisplay = true
         setAccessibilityElement(true); setAccessibilityRole(.image)
+        toolTip = chart?.rangeCoverage == nil ? nil : "Gray shows the unused share of board-legal combinations."
         updateSelectionAccessibility()
     } }
     var selected = "AKs" { didSet {
@@ -358,11 +359,14 @@ final class Grid: NSView {
         for (index, hand) in hands.enumerated() {
             let rect = NSRect(x: CGFloat(index % 13) * w + 0.5, y: CGFloat(index / 13) * h + 0.5, width: w - 1, height: h - 1)
             SuiStyle.elevated.setFill(); rect.fill()
+            let coloredWidth = rect.width * (chart.rangeCoverage.map { $0[hand, default: 0] } ?? 1)
             var x = rect.minX
             for (action, frequency) in zip(chart.actions,chart.frequencies[hand] ?? []) where frequency.isFinite && frequency>0 {
+                let width = min(coloredWidth * frequency, rect.minX + coloredWidth - x)
+                guard width > 0 else { break }
                 color(action).setFill()
-                NSRect(x: x, y: rect.minY, width: rect.width * frequency, height: rect.height).fill()
-                x += rect.width * frequency
+                NSRect(x: x, y: rect.minY, width: width, height: rect.height).fill()
+                x += width
             }
             if allowsGroupSelection && selectedHands.count > 1 && selectedHands.contains(hand) && !isPreview {
                 NSColor.white.withAlphaComponent(0.09).setFill(); rect.fill()
@@ -1835,14 +1839,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         profile.decisions[""] = Dictionary(uniqueKeysWithValues: hands.map { hand in let value = range[hand] ?? 0; return (hand, [1-value,0,0,value]) })
         try store.save(profile, name: name)
     }
-    func studySnapshot(name: String) throws -> HandStudy {
+    func studySnapshot() throws -> HandStudy {
         let pre = retainedSolve == nil ? preflop : retainedSolve?.pre
         let handoff = retainedSolve == nil ? pendingHandoff : nil
         let actions = solvedDecision?.actionHistory ?? handoff?.actionHistory ?? pre?.actionHistory ?? []
         let players = retainedSolve?.players ?? pre?.players ?? self.players
         let stakes = retainedSolve?.stakes ?? pre?.stakes ?? self.stakes
-        var study = activeStudy ?? HandStudy(name: name, players: players, stakes: stakes, profiles: pre?.rangeProfiles ?? [:], preflopActions: actions.filter { $0.street == "Preflop" }, handoff: handoff)
-        study.name = name; study.updated = Date(); study.history = actions
+        var study = activeStudy ?? HandStudy(name: "", automaticName: true, players: players, stakes: stakes, profiles: pre?.rangeProfiles ?? [:], preflopActions: actions.filter { $0.street == "Preflop" }, handoff: handoff)
+        study.updated = Date(); study.history = actions
         let drafts = retainedSolve?.drafts ?? activeStartingRangeDrafts
         study.startingRangeDrafts = drafts.isEmpty ? nil : drafts
         if let pre { study.profiles = pre.rangeProfiles; study.preflopActions = pre.actionHistory }
@@ -1887,7 +1891,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func persistStudy() throws {
         guard retainedSolve == nil, let active = activeStudy else { return }
         if !active.streets.isEmpty { solveChanged = true }
-        let study = try studySnapshot(name: active.name); try studyStore.save(study); activeStudy = study
+        var study = try studySnapshot()
+        study.refreshAutomaticName(fallback: solvedDecision?.input)
+        try studyStore.save(study); activeStudy = study
     }
     @objc func saveStudy() {
         guard commandEnabled(.solveSave) else { return }
@@ -1901,11 +1907,17 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.makeFirstResponder(existing.name)
             return
         }
-        let editor = RangeNameEditor(value: activeStudy?.name ?? "", title: "Save solve") { [weak self] name in
+        let draft = (try? studySnapshot()) ?? activeStudy
+        let input = solvedDecision?.input ?? (try? standaloneInput())
+        let suggestedName = draft?.suggestedName(fallback: input) ?? input?.defaultSolveName() ?? ""
+        let automatic = draft?.usesAutomaticName ?? true
+        let editor = RangeNameEditor(value: suggestedName, title: "Save solve") { [weak self] name in
             guard let self else { throw Failure("Window closed") }
             guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure("Enter a solve name") }
             try self.archiveCurrentStreetIfNeeded()
-            var study = try self.studySnapshot(name: name)
+            var study = try self.studySnapshot()
+            study.name = name
+            study.automaticName = automatic && name == suggestedName
             if self.preflop == nil && study.handoff == nil && study.streets.isEmpty {
                 study.handoff = try self.standaloneInput().handoff
             }
@@ -1918,7 +1930,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func recordStreet(input: PostflopInput, output: URL, handoff: PostflopHandoff?, parentID: UUID?) throws {
         guard let id = UUID(uuidString: output.lastPathComponent) else { throw Failure("Strategy was not archived") }
-        var study = try studySnapshot(name: activeStudy?.name ?? input.board.prefix(3).map(cardDisplay).joined(separator: " "))
+        var study = try studySnapshot()
         if study.handoff == nil {
             study.handoff = handoff ?? input.handoff
         }
@@ -1929,6 +1941,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if study.lineTipID == nil || !line.contains(where: { $0.id == street.id }) { study.lineTipID = street.id }
         study.currentStreetID = street.id
         study.currentSolveID = id; study.history = solvedDecision?.actionHistory ?? input.actionHistory
+        study.refreshAutomaticName(fallback: input)
         activeStudy = study
         solveChanged = true
         try studyStore.save(study)
@@ -1940,21 +1953,30 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let lineage = try solveCache.lineage(of: entry)
         let first = (lineage.first ?? entry).manifest.input
         let seats = Set(first.actionHistory.filter { $0.street == "Preflop" }.map(\.seat))
-        var study = HandStudy(name: first.board.map(cardDisplay).joined(separator: " "), players: max(2, seats.count),
+        var study = HandStudy(name: "", automaticName: true, players: max(2, seats.count),
                               stakes: "NL50", profiles: [:], preflopActions: [], handoff: first.handoff)
         for entry in lineage { study.streets.append(StudyStreet(parentID: study.streets.last?.id, solveID: entry.id, input: entry.manifest.input)) }
         study.currentStreetID = study.streets.last?.id; study.lineTipID = study.currentStreetID
         study.currentSolveID = entry.id; study.history = entry.manifest.input.actionHistory
+        study.refreshAutomaticName(fallback: entry.manifest.input)
         try openStudy(study); try studyStore.save(study)
     }
-    func openStudy(_ study: HandStudy) throws {
+    func openStudy(_ savedStudy: HandStudy) throws {
+        var study = savedStudy
         let index = Dictionary(uniqueKeysWithValues: try solveCache.entries().map { ($0.id, $0) })
         var restoredEntries = [(StudyStreet,SavedSolve)]()
-        for street in try study.activeLine() {
+        for var street in try study.activeLine() {
             guard let entry = index[street.solveID] else { throw Failure("A saved street is missing") }
             try solveCache.validate(entry)
             let identity = try SolveCache.identity(input: street.input, engine: entry.manifest.identity.engine, options: entry.manifest.identity.options)
             guard identity == entry.manifest.identity else { throw Failure("Saved hand ranges do not match its strategy") }
+            if street.input.rangeReachScales == nil, let (parent, savedParent) = restoredEntries.last,
+               street.parentID == parent.id,
+               let scales = street.input.recoveredReachScales(parent: parent.input, output: savedParent.directory),
+               let savedIndex = study.streets.firstIndex(where: { $0.id == street.id }) {
+                street.input.rangeReachScales = scales
+                study.streets[savedIndex] = street
+            }
             restoredEntries.append((street,entry))
         }
         let restoredPre: Preflop?

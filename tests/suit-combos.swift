@@ -51,15 +51,18 @@ import Foundation
                 "strategy": ["actions": ["CHECK"], "strategy": ["JhTh": [1.0]]],
                 "childrens": ["CHECK": ["node_type": "chance_node"]]]]]
         try JSONSerialization.data(withJSONObject: node).write(to: output.appendingPathComponent("result.json"))
-        let input = try PostflopInput(board: "Ah,8d,7h", pot: "6.5", stack: "20.5", ip: "AKs,AKo", oop: "JTs")
+        let input = try PostflopInput(board: "Ah,8d,7h", pot: "6.5", stack: "20.5", ip: "AKs:0.4,AKo:0.5", oop: "JTs")
         let hand = try Postflop(input: input, output: output)
         let first = try hand.currentChart()!
         var frame = node
         frame.removeValue(forKey: "childrens")
         frame["iteration"] = 1
         let preview = try Postflop(input: input, output: output, preview: JSONSerialization.data(withJSONObject: frame)).currentChart()!
-        assert(preview.actions == first.actions && preview.frequencies == first.frequencies)
-        assert(preview.comboFrequencies == first.comboFrequencies)
+        assert(preview.actions == first.actions)
+        for hand in hands {
+            assert(zip(preview.frequencies[hand]!, first.frequencies[hand]!).allSatisfy { abs($0 - $1) < 1e-12 })
+        }
+        assert(preview.comboFrequencies == first.comboFrequencies && preview.rangeCoverage == first.rangeCoverage)
 
         let suited = first.combinations(for: "AKs")
         assert(suited.map { $0.status } == [.available, .blocked, .available, .available])
@@ -67,12 +70,19 @@ import Foundation
         assert(suited[2].frequencies == [0.3, 0.7])
         assert(abs(first.frequencies["AKs"]![0] - (0.9 + 0.3 + 0.4) / 3) < 1e-12)
         assert(first.combinations(for: "AKo").first { $0.key == "AdKs" }!.frequencies == [0, 1])
+        assert(abs(first.rangeCoverage!["AKs"]! - 0.4) < 1e-12)
+        assert(abs(first.rangeCoverage!["AKo"]! - 1.0 / 9) < 1e-12)
         try hand.advance("CHECK"); try hand.advance("CHECK")
         let nextInput = try hand.nextStreetInput("2c")
+        assert(nextInput.rangeReachScales == [0.5, 1])
         let next = try Postflop(input: nextInput, output: output)
         let nextChart = try next.currentChart()!
         assert(nextChart.combinations(for: "AKo").first { $0.key == "AdKs" }!.status == .outsideRange)
         assert(nextChart.combinations(for: "AKo").first { $0.key == "AsKd" }!.frequencies == [1, 0])
+        assert(abs(nextChart.rangeCoverage!["AKo"]! - 0.5 / 9) < 1e-12)
+        var legacyInput = nextInput
+        legacyInput.rangeReachScales = nil
+        assert(legacyInput.recoveredReachScales(parent: input, output: output) == nextInput.rangeReachScales)
         var malformed = node
         var child = (node["childrens"] as! [String: [String: Any]])["CHECK"]!
         child["player"] = 2
